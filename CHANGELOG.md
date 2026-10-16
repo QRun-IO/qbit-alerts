@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows Keep
 - New changeset 55: index `ix_alerts_alert_flapping`, for the upkeep read that otherwise scanned every alert.
 - Reconcile release-branch ancestry after an interrupted RC cut while retaining the develop SNAPSHOT revision. A subsequent release still requires the normal cut, verification and publication workflow.
 
+### Removed
+- `AlertsNotices.apiKeyCreated`: it told people about an API key they had just created. API key expiry, access-change and share notices stay. `newSignIn` is unchanged (the qbit has no sign-in history to tell a new device or address from a known one); its Javadoc now says hosts call it only for an unfamiliar device or address.
+
 ### Fixed
 - A person could not create their own subscription or alert settings row through a table route without sending their own user id: the customizer that fills it in ran after the required-field and owner-lock checks. It now runs before them (as the notification settings one always did), so a create that sends no user is stored as the session user's. Clients no longer need to send a field that is not editable.
 - Security notices are not muted in-app: the rule is decided on the notification settings row as a save would leave it, with its stored category and with the mute read as it will be stored, on a create and on an update, for one row and for many.
