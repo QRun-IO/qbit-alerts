@@ -18,6 +18,7 @@ package com.kingsrook.qbits.alerts.engine;
 
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import com.kingsrook.qbits.alerts.BaseAlertsTest;
 import com.kingsrook.qbits.alerts.model.AlertsAlert;
@@ -499,20 +500,48 @@ class EscalationAndReminderTest extends BaseAlertsTest
 
 
    /*******************************************************************************
-    ** The scan crosses page boundaries without missing alerts or retaining all rows.
+    ** The scan crosses page boundaries without missing alerts or retaining all rows:
+    ** every alert with a reminder due is attempted, which is what the minute
+    ** checkpoint records.
     *******************************************************************************/
    @Test
    void testAlertPages() throws Exception
    {
-      QRecord first = alert(0, AlertSeverity.ERROR);
+      QRecord first = alert(1, AlertSeverity.ERROR);
       for(int i = 1; i <= 100; i++)
       {
          runtime.getEngine().raise(new AlertSignal(TYPE).withDedupKey("page-" + i));
       }
+      clock.advance(Duration.ofMinutes(1));
       tick();
       assertThat(all(AlertsAlert.TABLE_NAME)).hasSize(101).allSatisfy(row ->
          assertThat(row.getValueInstant("timedNotificationCheckedAt")).isEqualTo(clock.instant()));
       assertThat(fresh(first).getValueInteger("escalationLevel")).isZero();
+   }
+
+
+
+   /*******************************************************************************
+    ** An alert with nothing due (no reminder, no policy) is not written by a tick:
+    ** no checkpoint, no new modify date. When its type gains a reminder, the next
+    ** tick attempts it.
+    *******************************************************************************/
+   @Test
+   void testNothingDueIsNotWritten() throws Exception
+   {
+      QRecord alert = alert(0, AlertSeverity.ERROR);
+      subscribe("viewer", "REMINDER");
+      Instant modified = fresh(alert).getValueInstant("modifyDate");
+      clock.advance(Duration.ofHours(3));
+      tick();
+      assertThat(fresh(alert).getValueInstant("timedNotificationCheckedAt")).isNull();
+      assertThat(fresh(alert).getValueInstant("modifyDate")).isEqualTo(modified);
+      assertThat(all(AlertsDelivery.TABLE_NAME)).isEmpty();
+
+      update(AlertsType.TABLE_NAME, new QRecord().withValue("id", alert.getValue("alertTypeId")).withValue("reminderIntervalMinutes", 60));
+      tick();
+      assertThat(all(AlertsDelivery.TABLE_NAME)).singleElement().satisfies(row -> assertThat(row.getValueString("kind")).isEqualTo("REMINDER"));
+      assertThat(fresh(alert).getValueInstant("timedNotificationCheckedAt")).isEqualTo(clock.instant());
    }
 
 

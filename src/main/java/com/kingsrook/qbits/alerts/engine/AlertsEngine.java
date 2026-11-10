@@ -21,7 +21,9 @@ import java.io.Serializable;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,6 +81,7 @@ public class AlertsEngine
 
    private static final int REPEATED_EVENT_EVERY_MINUTES = 60;
    private static final int MAX_KEY_LENGTH               = 520;
+   private static final int OPEN_KEY_BATCH               = 500;
 
    private final AlertsRuntime runtime;
 
@@ -166,9 +169,37 @@ public class AlertsEngine
             }
          }
 
-         updateTypeCounts(type.getValueInteger("id"), now);
+         if(open != null)
+         {
+            touchType(type.getValueInteger("id"), now);
+         }
+         else
+         {
+            updateTypeCounts(type.getValueInteger("id"), now);
+         }
          return (alert);
       }));
+   }
+
+
+
+   /*******************************************************************************
+    ** Which of these open keys (openKey) have an open alert now: one query per
+    ** OPEN_KEY_BATCH keys, for callers that hold many. Call as the system.
+    *******************************************************************************/
+   public Set<String> openKeys(Collection<String> openKeys) throws QException
+   {
+      Set<String>        open     = new HashSet<>();
+      List<Serializable> distinct = new ArrayList<>(new LinkedHashSet<>(openKeys));
+      for(int start = 0; start < distinct.size(); start += OPEN_KEY_BATCH)
+      {
+         List<Serializable> batch = distinct.subList(start, Math.min(distinct.size(), start + OPEN_KEY_BATCH));
+         for(QRecord alert : AlertsDb.query(AlertsAlert.TABLE_NAME, new QQueryFilter(new QFilterCriteria("openDedupKey", QCriteriaOperator.IN, new ArrayList<>(batch)))))
+         {
+            open.add(alert.getValueString("openDedupKey"));
+         }
+      }
+      return (open);
    }
 
 
@@ -237,6 +268,46 @@ public class AlertsEngine
             AlertsDb.update(AlertsHeartbeat.TABLE_NAME, new QRecord().withValue("id", existing.getValue("id")).withValue("lastBeatAt", when)
                .withValue("beatCount", ValueUtils.getValueAsInteger(existing.getValue("beatCount")) == null ? 1 : existing.getValueInteger("beatCount") + 1));
          }
+         return (null);
+      });
+   }
+
+
+
+   /*******************************************************************************
+    ** Record several beats at once (a queue drained in one batch): per key the
+    ** time of its latest beat and how many beats it stands for. One read for
+    ** all keys and one update action, instead of a read and an update per beat.
+    *******************************************************************************/
+   public void heartbeats(Map<String, Instant> latestByKey, Map<String, Integer> countByKey) throws QException
+   {
+      if(latestByKey.isEmpty())
+      {
+         return;
+      }
+      runtime.asSystem(() ->
+      {
+         Map<String, QRecord> existing = new HashMap<>();
+         for(QRecord row : AlertsDb.query(AlertsHeartbeat.TABLE_NAME, new QQueryFilter(new QFilterCriteria("heartbeatKey", QCriteriaOperator.IN, new ArrayList<Serializable>(latestByKey.keySet())))))
+         {
+            existing.put(row.getValueString("heartbeatKey"), row);
+         }
+         List<QRecord> updates = new ArrayList<>();
+         for(Map.Entry<String, Instant> beat : latestByKey.entrySet())
+         {
+            QRecord row   = existing.get(beat.getKey());
+            int     count = countByKey.getOrDefault(beat.getKey(), 1);
+            if(row == null)
+            {
+               AlertsDb.insert(AlertsHeartbeat.TABLE_NAME, new QRecord().withValue("heartbeatKey", beat.getKey()).withValue("lastBeatAt", beat.getValue()).withValue("beatCount", count));
+            }
+            else
+            {
+               Integer beats = ValueUtils.getValueAsInteger(row.getValue("beatCount"));
+               updates.add(new QRecord().withValue("id", row.getValue("id")).withValue("lastBeatAt", beat.getValue()).withValue("beatCount", (beats == null ? 0 : beats) + count));
+            }
+         }
+         AlertsDb.updateAll(AlertsHeartbeat.TABLE_NAME, updates);
          return (null);
       });
    }
@@ -372,27 +443,51 @@ public class AlertsEngine
          Instant now     = runtime.now();
          int     changed = 0;
 
-         for(QRecord alert : AlertsDb.query(AlertsAlert.TABLE_NAME, AlertsDb.eq("status", Status.SNOOZED.name())
-            .withCriteria("snoozedUntil", QCriteriaOperator.LESS_THAN_OR_EQUALS, now)))
+         ///////////////////////////////////////////////////////////////////////////
+         // one read for the three kinds of upkeep (it finds nothing on most      //
+         // ticks): snoozes that ended, quiet-period alerts gone quiet, flapping  //
+         ///////////////////////////////////////////////////////////////////////////
+         List<QRecord> quietTypes = quietPeriodTypes();
+         QQueryFilter  upkeep     = new QQueryFilter().withBooleanOperator(QQueryFilter.BooleanOperator.OR)
+            .withSubFilter(AlertsDb.eq("status", Status.SNOOZED.name()).withCriteria("snoozedUntil", QCriteriaOperator.LESS_THAN_OR_EQUALS, now))
+            .withSubFilter(AlertsDb.eq("flapping", true));
+         for(QRecord type : quietTypes)
          {
-            unsnooze(alert, now, "The snooze ended");
-            changed++;
-         }
-
-         for(QRecord type : AlertsDb.query(AlertsType.TABLE_NAME, AlertsDb.eq("resolveMode", "QUIET_PERIOD").withCriteria("quietPeriodMinutes", QCriteriaOperator.IS_NOT_BLANK)))
-         {
-            Instant cutoff = now.minus(type.getValueInteger("quietPeriodMinutes"), ChronoUnit.MINUTES);
-            for(QRecord alert : AlertsDb.query(AlertsAlert.TABLE_NAME, AlertsDb.eq("alertTypeId", type.getValue("id"))
+            upkeep.withSubFilter(AlertsDb.eq("alertTypeId", type.getValue("id"))
                .withCriteria("status", QCriteriaOperator.IN, Status.openNames())
-               .withCriteria("lastRaisedAt", QCriteriaOperator.LESS_THAN, cutoff)))
+               .withCriteria("lastRaisedAt", QCriteriaOperator.LESS_THAN, now.minus(type.getValueInteger("quietPeriodMinutes"), ChronoUnit.MINUTES)));
+         }
+         List<QRecord> candidates = AlertsDb.query(AlertsAlert.TABLE_NAME, upkeep.withOrderBy(new QFilterOrderBy("id", true)));
+
+         for(QRecord alert : candidates)
+         {
+            Instant snoozedUntil = alert.getValueInstant("snoozedUntil");
+            if(Status.SNOOZED.name().equals(alert.getValueString("status")) && snoozedUntil != null && !snoozedUntil.isAfter(now))
             {
-               resolveAlert(alert, Resolution.QUIET_PERIOD, null, "No new occurrences for " + type.getValueInteger("quietPeriodMinutes") + " minutes");
+               unsnooze(alert, now, "The snooze ended");
+               alert.setValue("status", alert.getValue("acknowledgedAt") != null ? Status.ACKNOWLEDGED.name() : Status.OPEN.name());
+               alert.setValue("snoozedUntil", null);
                changed++;
             }
          }
 
+         for(QRecord type : quietTypes)
+         {
+            Instant cutoff = now.minus(type.getValueInteger("quietPeriodMinutes"), ChronoUnit.MINUTES);
+            for(QRecord alert : candidates)
+            {
+               Instant lastRaisedAt = alert.getValueInstant("lastRaisedAt");
+               if(type.getValueInteger("id").equals(alert.getValueInteger("alertTypeId")) && Status.openNames().contains(alert.getValueString("status"))
+                  && lastRaisedAt != null && lastRaisedAt.isBefore(cutoff))
+               {
+                  resolveAlert(alert, Resolution.QUIET_PERIOD, null, "No new occurrences for " + type.getValueInteger("quietPeriodMinutes") + " minutes");
+                  changed++;
+               }
+            }
+         }
+
          Instant calm = now.minus(runtime.getConfig().getFlapWindowMinutes(), ChronoUnit.MINUTES);
-         for(QRecord alert : AlertsDb.query(AlertsAlert.TABLE_NAME, AlertsDb.eq("flapping", true)))
+         for(QRecord alert : candidates.stream().filter(candidate -> Boolean.TRUE.equals(candidate.getValueBoolean("flapping"))).toList())
          {
             int recent = AlertsDb.count(AlertsEvent.TABLE_NAME, AlertsDb.eq("alertId", alert.getValue("id"))
                .withCriteria("eventType", QCriteriaOperator.IN, List.of(EventType.REOPENED.name(), EventType.RESOLVED.name()))
@@ -494,7 +589,7 @@ public class AlertsEngine
       }
 
       Integer alertId = alert.getValueInteger("id");
-      syncRecordRefs(alertId, signal, monitorId != null);
+      syncRecordRefs(alertId, signal, monitorId != null, null);
       Integer eventId = event(alertId, EventType.RAISED, null, null, severity.name(), signal.getTitle(), now);
       QRecord fresh   = AlertsDb.byId(AlertsAlert.TABLE_NAME, alertId);
       runtime.getRouter().route(fresh, EventType.RAISED, eventId);
@@ -532,7 +627,14 @@ public class AlertsEngine
          update.setValue("snoozedUntil", null);
       }
       AlertsDb.update(AlertsAlert.TABLE_NAME, update);
-      syncRecordRefs(alertId, signal, monitorId != null);
+      if(!signal.getRecordRefs().isEmpty() || (monitorId != null && !Integer.valueOf(0).equals(open.getValueInteger("recordRefCount"))))
+      {
+         ///////////////////////////////////////////////////////////////////////////
+         // a repeat with no refs has nothing to add, and (for a monitor) nothing //
+         // to deactivate when the alert holds no active ref                      //
+         ///////////////////////////////////////////////////////////////////////////
+         syncRecordRefs(alertId, signal, monitorId != null, open.getValueInteger("recordRefCount"));
+      }
 
       if(severity != previous)
       {
@@ -589,7 +691,7 @@ public class AlertsEngine
       AlertsDb.update(AlertsAlert.TABLE_NAME, update);
       if(signal != null)
       {
-         syncRecordRefs(alertId, signal, monitorId != null);
+         syncRecordRefs(alertId, signal, monitorId != null, null);
       }
 
       Integer eventId = event(alertId, EventType.REOPENED, userId, Status.RESOLVED.name(), Status.OPEN.name(), note, now);
@@ -754,9 +856,10 @@ public class AlertsEngine
    /*******************************************************************************
     ** Add the signal's record refs to the alert (marking them active). For a
     ** monitor (a full evaluation), refs it no longer returns become inactive;
-    ** a producer's refs are merged. recordRefCount is the active count.
+    ** a producer's refs are merged. recordRefCount is the active count, written
+    ** when it differs from knownCount (null: always written).
     *******************************************************************************/
-   private void syncRecordRefs(Integer alertId, AlertSignal signal, boolean fullState) throws QException
+   private void syncRecordRefs(Integer alertId, AlertSignal signal, boolean fullState, Integer knownCount) throws QException
    {
       List<QRecord>        existing = AlertsDb.query(AlertsRecordRef.TABLE_NAME, AlertsDb.eq("alertId", alertId));
       Map<String, QRecord> byKey    = new HashMap<>();
@@ -797,8 +900,11 @@ public class AlertsEngine
          }
       }
 
-      int active = AlertsDb.count(AlertsRecordRef.TABLE_NAME, AlertsDb.eq("alertId", alertId).withCriteria("active", QCriteriaOperator.EQUALS, true));
-      AlertsDb.update(AlertsAlert.TABLE_NAME, new QRecord().withValue("id", alertId).withValue("recordRefCount", active));
+      int active = (int) byKey.values().stream().filter(row -> Boolean.TRUE.equals(row.getValueBoolean("active"))).count();
+      if(knownCount == null || knownCount != active)
+      {
+         AlertsDb.update(AlertsAlert.TABLE_NAME, new QRecord().withValue("id", alertId).withValue("recordRefCount", active));
+      }
    }
 
 
@@ -819,6 +925,35 @@ public class AlertsEngine
          update.setValue("lastRaisedAt", lastRaisedAt);
       }
       AlertsDb.update(AlertsType.TABLE_NAME, update);
+   }
+
+
+
+   /*******************************************************************************
+    ** A raise that refreshed an open alert: the type's open count is unchanged,
+    ** so only its last-raised time is written.
+    *******************************************************************************/
+   private void touchType(Integer typeId, Instant lastRaisedAt) throws QException
+   {
+      if(typeId != null && lastRaisedAt != null)
+      {
+         AlertsDb.update(AlertsType.TABLE_NAME, new QRecord().withValue("id", typeId).withValue("lastRaisedAt", lastRaisedAt));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Types that resolve their alerts after a quiet period.
+    *******************************************************************************/
+   private List<QRecord> quietPeriodTypes() throws QException
+   {
+      List<QRecord> types = runtime.getReference().types();
+      if(types == null)
+      {
+         return (AlertsDb.query(AlertsType.TABLE_NAME, AlertsDb.eq("resolveMode", "QUIET_PERIOD").withCriteria("quietPeriodMinutes", QCriteriaOperator.IS_NOT_BLANK)));
+      }
+      return (types.stream().filter(type -> "QUIET_PERIOD".equals(type.getValueString("resolveMode")) && type.getValueInteger("quietPeriodMinutes") != null).toList());
    }
 
 
@@ -854,6 +989,17 @@ public class AlertsEngine
          {
             keys.add(ref.getValueString("tableName") + ":" + ref.getValueString("recordId"));
          }
+         return (of(alert, keys));
+      }
+
+
+
+      /***************************************************************************
+       ** From an alert row and the keys ("table:id") of its active record refs.
+       ***************************************************************************/
+      public static AlertTarget of(QRecord alert, Set<String> activeRefKeys)
+      {
+         Set<String> keys = new LinkedHashSet<>(activeRefKeys);
          if(StringUtils.hasContent(alert.getValueString("subjectTableName")) && StringUtils.hasContent(alert.getValueString("subjectRecordId")))
          {
             keys.add(alert.getValueString("subjectTableName") + ":" + alert.getValueString("subjectRecordId"));
