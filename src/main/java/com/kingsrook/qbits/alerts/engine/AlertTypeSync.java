@@ -134,7 +134,7 @@ public class AlertTypeSync
     *******************************************************************************/
    public QRecord typeFor(String alertTypeName) throws QException
    {
-      QRecord row = AlertsDb.first(AlertsType.TABLE_NAME, AlertsDb.eq("name", alertTypeName));
+      QRecord row = runtime.getReference().typeByName(alertTypeName);
       if(row != null)
       {
          return (row);

@@ -44,7 +44,6 @@ import com.kingsrook.qbits.alerts.model.AlertsMonitor;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.MonitorStatus;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.Resolution;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.Status;
-import com.kingsrook.qbits.alerts.model.AlertsType;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.actions.tables.AggregateAction;
 import com.kingsrook.qqq.backend.core.alerts.AlertLink;
@@ -145,27 +144,29 @@ public class MonitorEvaluator
       List<QRecord> due = runtime.asSystem(() ->
       {
          Instant now = runtime.now();
-         List<QRecord> candidates = AlertsDb.query(AlertsMonitor.TABLE_NAME, AlertsDb.eq("enabled", true)
+         ///////////////////////////////////////////////////////////////////////////
+         // only the monitors that are due and not claimed: a tick with nothing   //
+         // due reads no rows (ix_alerts_monitor_enabled_next_run_at)             //
+         ///////////////////////////////////////////////////////////////////////////
+         List<QRecord> claimed = AlertsDb.query(AlertsMonitor.TABLE_NAME, AlertsDb.eq("enabled", true)
             .withCriteria("kind", QCriteriaOperator.IN, List.of(AlertMonitorKind.TABLE_QUERY.name(), AlertMonitorKind.AGGREGATE.name(), AlertMonitorKind.HEARTBEAT.name(), AlertMonitorKind.CODE.name()))
+            .withSubFilter(new QQueryFilter().withBooleanOperator(QQueryFilter.BooleanOperator.OR)
+               .withCriteria("nextRunAt", QCriteriaOperator.IS_BLANK).withCriteria("nextRunAt", QCriteriaOperator.LESS_THAN_OR_EQUALS, now))
+            .withSubFilter(new QQueryFilter().withBooleanOperator(QQueryFilter.BooleanOperator.OR)
+               .withCriteria("claimedUntil", QCriteriaOperator.IS_BLANK).withCriteria("claimedUntil", QCriteriaOperator.LESS_THAN, now))
             .withOrderBy(new QFilterOrderBy("id")));
-         List<QRecord> claimed = new ArrayList<>();
-         for(QRecord monitor : candidates)
+         List<QRecord> claims = new ArrayList<>();
+         for(QRecord monitor : claimed)
          {
-            Instant next  = monitor.getValueInstant("nextRunAt");
-            Instant until = monitor.getValueInstant("claimedUntil");
-            if((next == null || !next.isAfter(now)) && (until == null || until.isBefore(now)))
-            {
-               AlertsDb.update(AlertsMonitor.TABLE_NAME, new QRecord().withValue("id", monitor.getValue("id")).withValue("claimedBy", evaluatorId)
-                  .withValue("claimedUntil", now.plusSeconds(CLAIM_SECONDS)));
-               claimed.add(monitor);
-            }
+            claims.add(new QRecord().withValue("id", monitor.getValue("id")).withValue("claimedBy", evaluatorId).withValue("claimedUntil", now.plusSeconds(CLAIM_SECONDS)));
          }
+         AlertsDb.updateAll(AlertsMonitor.TABLE_NAME, claims);
          return (claimed);
       });
 
       for(QRecord monitor : due)
       {
-         evaluate(monitor.getValueInteger("id"), true);
+         evaluate(monitor, true);
       }
       runtime.getEngine().maintenance();
       return (due.size());
@@ -199,14 +200,26 @@ public class MonitorEvaluator
    Plan evaluate(Integer monitorId, boolean apply) throws QException
    {
       runtime.getTypeSync().syncIfNeeded();
+      QRecord monitor = runtime.asSystem(() -> AlertsDb.byId(AlertsMonitor.TABLE_NAME, monitorId));
+      if(monitor == null)
+      {
+         throw (new QUserFacingException("The monitor was not found."));
+      }
+      return (evaluate(monitor, apply));
+   }
+
+
+
+   /*******************************************************************************
+    ** Evaluate a monitor row as read, applying the result or only planning it.
+    *******************************************************************************/
+   private Plan evaluate(QRecord monitor, boolean apply) throws QException
+   {
+      runtime.getTypeSync().syncIfNeeded();
       return (runtime.asSystem(() ->
       {
-         QRecord monitor = AlertsDb.byId(AlertsMonitor.TABLE_NAME, monitorId);
-         if(monitor == null)
-         {
-            throw (new QUserFacingException("The monitor was not found."));
-         }
-         QRecord type = AlertsDb.byId(AlertsType.TABLE_NAME, monitor.getValue("alertTypeId"));
+         Integer monitorId = monitor.getValueInteger("id");
+         QRecord type      = runtime.getReference().type(monitor.getValue("alertTypeId"));
          if(type == null)
          {
             throw (new QUserFacingException("The monitor's alert type was not found."));
@@ -265,10 +278,13 @@ public class MonitorEvaluator
          Set<String>   keys         = new HashSet<>();
          for(AlertSignal signal : signals)
          {
-            String signalType = signal.getAlertTypeName() == null ? typeName : signal.getAlertTypeName();
-            signal.setAlertTypeName(signalType);
-            keys.add(AlertsEngine.openKey(signalType, signal.getEffectiveDedupKey()));
-            if(AlertsDb.first(AlertsAlert.TABLE_NAME, AlertsDb.eq("openDedupKey", AlertsEngine.openKey(signalType, signal.getEffectiveDedupKey()))) != null)
+            signal.setAlertTypeName(signal.getAlertTypeName() == null ? typeName : signal.getAlertTypeName());
+            keys.add(AlertsEngine.openKey(signal.getAlertTypeName(), signal.getEffectiveDedupKey()));
+         }
+         Set<String> alreadyOpen = runtime.getEngine().openKeys(keys);
+         for(AlertSignal signal : signals)
+         {
+            if(alreadyOpen.contains(AlertsEngine.openKey(signal.getAlertTypeName(), signal.getEffectiveDedupKey())))
             {
                wouldUpdate.add(signal.getEffectiveDedupKey());
             }
@@ -320,7 +336,7 @@ public class MonitorEvaluator
    {
       for(QRecord monitor : processMonitors(processName))
       {
-         QRecord type = runtime.asSystem(() -> AlertsDb.byId(AlertsType.TABLE_NAME, monitor.getValue("alertTypeId")));
+         QRecord type = runtime.getReference().type(monitor.getValue("alertTypeId"));
          if(type == null)
          {
             continue;
@@ -344,7 +360,7 @@ public class MonitorEvaluator
    {
       for(QRecord monitor : processMonitors(processName))
       {
-         QRecord type = runtime.asSystem(() -> AlertsDb.byId(AlertsType.TABLE_NAME, monitor.getValue("alertTypeId")));
+         QRecord type = runtime.getReference().type(monitor.getValue("alertTypeId"));
          if(type != null)
          {
             runtime.getEngine().resolve(type.getValueString("name"), processName, Resolution.MONITOR, null, "A later run completed");

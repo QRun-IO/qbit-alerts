@@ -24,6 +24,7 @@ import com.kingsrook.qbits.alerts.delivery.DeliveryWorker;
 import com.kingsrook.qbits.alerts.engine.AlertRouter;
 import com.kingsrook.qbits.alerts.engine.AlertTypeSync;
 import com.kingsrook.qbits.alerts.engine.AlertsEngine;
+import com.kingsrook.qbits.alerts.engine.AlertsReferenceCache;
 import com.kingsrook.qbits.alerts.engine.MonitorEvaluator;
 import com.kingsrook.qbits.alerts.engine.QbitAlertsSink;
 import com.kingsrook.qbits.alerts.notifications.NotificationService;
@@ -47,6 +48,7 @@ public class AlertsRuntime
 
    private Clock clock = Clock.systemUTC();
 
+   private final AlertsReferenceCache reference;
    private final AlertTypeSync    typeSync;
    private final AlertsEngine     engine;
    private final AlertRouter      router;
@@ -79,6 +81,7 @@ public class AlertsRuntime
    {
       this.config = config;
       this.qInstance = qInstance;
+      this.reference = new AlertsReferenceCache(this);
       this.typeSync = new AlertTypeSync(this);
       this.router = new AlertRouter(this);
       this.engine = new AlertsEngine(this);
@@ -201,6 +204,16 @@ public class AlertsRuntime
    public void setClock(Clock clock)
    {
       this.clock = clock;
+   }
+
+
+
+   /*******************************************************************************
+    ** The slow-changing rows (types, groups, policies, steps, mutes), from memory.
+    *******************************************************************************/
+   public AlertsReferenceCache getReference()
+   {
+      return (this.reference);
    }
 
 

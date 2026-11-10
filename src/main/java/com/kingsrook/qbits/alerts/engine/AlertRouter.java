@@ -34,8 +34,6 @@ import com.kingsrook.qbits.alerts.engine.AlertsEngine.AlertTarget;
 import com.kingsrook.qbits.alerts.model.AlertsAlert;
 import com.kingsrook.qbits.alerts.model.AlertsChannel;
 import com.kingsrook.qbits.alerts.model.AlertsDelivery;
-import com.kingsrook.qbits.alerts.model.AlertsGroup;
-import com.kingsrook.qbits.alerts.model.AlertsMute;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.ChannelType;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.DeliveryKind;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.DeliveryStatus;
@@ -48,7 +46,6 @@ import com.kingsrook.qbits.alerts.model.AlertsPossibleValues.SuppressedReason;
 import com.kingsrook.qbits.alerts.model.AlertsSubscription;
 import com.kingsrook.qbits.alerts.model.AlertsTeam;
 import com.kingsrook.qbits.alerts.model.AlertsTeamMember;
-import com.kingsrook.qbits.alerts.model.AlertsType;
 import com.kingsrook.qbits.alerts.model.AlertsUserPreference;
 import com.kingsrook.qqq.backend.core.actions.collaboration.RecordFollowers;
 import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
@@ -236,7 +233,7 @@ public class AlertRouter
    {
       Instant       now      = runtime.now();
       AlertTarget   target   = AlertTarget.of(alert);
-      QRecord       type     = AlertsDb.byId(AlertsType.TABLE_NAME, alert.getValue("alertTypeId"));
+      QRecord       type     = runtime.getReference().type(alert.getValue("alertTypeId"));
       AlertSeverity severity = AlertSeverity.fromLabel(alert.getValueString("severity"), AlertSeverity.WARNING);
 
       if(destinations.isEmpty())
@@ -392,10 +389,16 @@ public class AlertRouter
     *******************************************************************************/
    boolean isMuted(AlertTarget target, Instant now, MuteEffect effect) throws QException
    {
-      List<QRecord> mutes = AlertsDb.query(AlertsMute.TABLE_NAME, AlertsDb.eq("enabled", true)
-         .withCriteria("effect", QCriteriaOperator.EQUALS, effect.name())
-         .withCriteria("startsAt", QCriteriaOperator.LESS_THAN_OR_EQUALS, now)
-         .withCriteria("endsAt", QCriteriaOperator.GREATER_THAN, now));
+      return (isMuted(target, runtime.getReference().activeMutes(now, effect)));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether one of these (active) mutes covers the target.
+    *******************************************************************************/
+   boolean isMuted(AlertTarget target, List<QRecord> mutes) throws QException
+   {
       Map<Integer, List<String>> groupNames = new HashMap<>();
       for(QRecord mute : mutes)
       {
@@ -559,7 +562,7 @@ public class AlertRouter
       int     depth   = 0;
       while(current != null && depth++ < 10)
       {
-         QRecord group = AlertsDb.byId(AlertsGroup.TABLE_NAME, current);
+         QRecord group = runtime.getReference().group(current);
          if(group == null)
          {
             return (null);
@@ -750,7 +753,7 @@ public class AlertRouter
       int          depth   = 0;
       while(current != null && depth++ < 10)
       {
-         QRecord group = AlertsDb.byId(AlertsGroup.TABLE_NAME, current);
+         QRecord group = runtime.getReference().group(current);
          if(group == null)
          {
             break;

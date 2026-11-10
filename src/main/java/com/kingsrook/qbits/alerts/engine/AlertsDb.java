@@ -131,6 +131,27 @@ public final class AlertsDb
 
 
    /*******************************************************************************
+    ** Update several rows (each must carry its id) in one action; throws on the
+    ** first error. Not record-audited when every row carries bookkeeping fields
+    ** only (RuntimeFields). Nothing happens for an empty list.
+    *******************************************************************************/
+   public static void updateAll(String tableName, List<QRecord> records) throws QException
+   {
+      if(CollectionUtils.nullSafeIsEmpty(records))
+      {
+         return;
+      }
+      UpdateInput input = new UpdateInput(tableName).withRecords(records).withTransaction(QContext.getQBackendTransaction())
+         .withOmitDmlAudit(records.stream().allMatch(record -> RuntimeFields.onlyRuntime(tableName, record)));
+      for(QRecord updated : UpdateAction.executeForRecords(input))
+      {
+         throwIfErrors(tableName, updated);
+      }
+   }
+
+
+
+   /*******************************************************************************
     ** A filter: field equals value.
     *******************************************************************************/
    public static QQueryFilter eq(String field, Serializable value)
