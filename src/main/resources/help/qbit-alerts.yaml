@@ -1433,7 +1433,7 @@ entries:
 - key: table:alerts_escalation_step;field:teamId
   summary: The team whose members are notified when the target type is Team.
 - key: table:alerts_alert;field:timedNotificationCheckedAt
-  summary: The last timed-notification check, used to avoid processing the alert twice in one minute.
+  summary: The last reminder or escalation attempt, used to avoid attempting the alert twice in one minute.
 - key: table:alerts_type;field:escalationPolicyId
   summary: The escalation policy for this alert type; takes precedence over the group policy.
 - key: table:alerts_group;field:escalationPolicyId

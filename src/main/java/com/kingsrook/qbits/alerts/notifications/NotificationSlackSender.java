@@ -124,7 +124,8 @@ public class NotificationSlackSender
          int                          failed  = 0;
          Map<String, List<QRecord[]>> digests = new LinkedHashMap<>();
          int afterId = 0;
-         while(true)
+         boolean lastPage = false;
+         while(!lastPage)
          {
             List<QRecord> recipients = AlertsDb.query(AlertsNotificationRecipient.TABLE_NAME, new QQueryFilter()
                .withCriteria("userId", QCriteriaOperator.IN, new ArrayList<>(preferences.keySet()))
@@ -136,6 +137,7 @@ public class NotificationSlackSender
             {
                break;
             }
+            lastPage = recipients.size() < NotificationEmailer.SCAN;
             afterId = recipients.get(recipients.size() - 1).getValueInteger("id");
             Map<Integer, QRecord> notifications = NotificationEmailer.notifications(recipients, now);
             for(QRecord recipient : recipients)

@@ -108,6 +108,7 @@ public class DeliveryWorker
             .withLimit(BATCH_LIMIT));
 
          Map<String, List<QRecord>> groups = new LinkedHashMap<>();
+         List<QRecord>              claims = new ArrayList<>();
          for(QRecord row : due)
          {
             Instant claimedUntil = row.getValueInstant("claimedUntil");
@@ -115,10 +116,15 @@ public class DeliveryWorker
             {
                continue;
             }
-            AlertsDb.update(AlertsDelivery.TABLE_NAME, new QRecord().withValue("id", row.getValue("id")).withValue("status", DeliveryStatus.SENDING.name())
+            claims.add(new QRecord().withValue("id", row.getValue("id")).withValue("status", DeliveryStatus.SENDING.name())
                .withValue("claimedUntil", now.plus(Duration.ofMinutes(2))));
             groups.computeIfAbsent(row.getValue("channelId") + "|" + row.getValueString("recipientUserId") + "|" + row.getValueString("kind"), key -> new ArrayList<>()).add(row);
          }
+
+         ////////////////////////////////////////////////////
+         // one claim for the batch, then one send a group //
+         ////////////////////////////////////////////////////
+         AlertsDb.updateAll(AlertsDelivery.TABLE_NAME, claims);
 
          int attempted = 0;
          for(List<QRecord> group : groups.values())
@@ -198,10 +204,7 @@ public class DeliveryWorker
       AlertChannelInterface impl    = channel == null ? null : runtime.getChannels().forType(channel.getValueString("channelType"));
       if(impl == null)
       {
-         for(QRecord row : rows)
-         {
-            finish(row, DeliveryResult.failed(channel == null ? "The channel no longer exists." : "No implementation for channel type " + channel.getValueString("channelType") + "."), now);
-         }
+         finish(rows, DeliveryResult.failed(channel == null ? "The channel no longer exists." : "No implementation for channel type " + channel.getValueString("channelType") + "."), now);
          return (rows.size());
       }
 
@@ -209,9 +212,10 @@ public class DeliveryWorker
       List<AlertMessageRenderer.Item> items = new ArrayList<>();
       Map<Integer, QRecord> types  = new HashMap<>();
       Map<Integer, QRecord> groups = new HashMap<>();
+      Map<Integer, QRecord> alerts = alertsOf(rows);
       for(QRecord row : rows)
       {
-         QRecord alert = row.getValue("alertId") == null ? testAlert(now) : AlertsDb.byId(AlertsAlert.TABLE_NAME, row.getValue("alertId"));
+         QRecord alert = row.getValue("alertId") == null ? testAlert(now) : alerts.get(row.getValueInteger("alertId"));
          if(alert == null)
          {
             continue;
@@ -224,10 +228,7 @@ public class DeliveryWorker
       }
       if(items.isEmpty())
       {
-         for(QRecord row : rows)
-         {
-            finish(row, DeliveryResult.failed("The alert no longer exists."), now);
-         }
+         finish(rows, DeliveryResult.failed("The alert no longer exists."), now);
          return (rows.size());
       }
 
@@ -239,10 +240,7 @@ public class DeliveryWorker
          address = preference == null ? null : preference.getValueString("emailAddress");
          if(!StringUtils.hasContent(address))
          {
-            for(QRecord row : rows)
-            {
-               finish(row, DeliveryResult.failed("The recipient has no email address in My Alert Settings."), now);
-            }
+            finish(rows, DeliveryResult.failed("The recipient has no email address in My Alert Settings."), now);
             return (rows.size());
          }
       }
@@ -257,10 +255,7 @@ public class DeliveryWorker
          result = DeliveryResult.retry(AlertRedactor.redact(e.getClass().getSimpleName() + ": " + e.getMessage()));
       }
 
-      for(QRecord row : rows)
-      {
-         finish(row, result, now);
-      }
+      finish(rows, result, now);
       updateChannelHealth(channel, result, now);
       return (rows.size());
    }
@@ -268,9 +263,43 @@ public class DeliveryWorker
 
 
    /*******************************************************************************
-    ** Record one row's outcome.
+    ** The alerts a group's rows are about, by id, in one query.
     *******************************************************************************/
-   private void finish(QRecord row, DeliveryResult result, Instant now) throws QException
+   private static Map<Integer, QRecord> alertsOf(List<QRecord> rows) throws QException
+   {
+      Map<Integer, QRecord> alerts = new HashMap<>();
+      List<Integer>         ids    = rows.stream().map(row -> row.getValueInteger("alertId")).filter(java.util.Objects::nonNull).distinct().toList();
+      if(!ids.isEmpty())
+      {
+         for(QRecord alert : AlertsDb.query(AlertsAlert.TABLE_NAME, new QQueryFilter().withCriteria("id", QCriteriaOperator.IN, ids)))
+         {
+            alerts.put(alert.getValueInteger("id"), alert);
+         }
+      }
+      return (alerts);
+   }
+
+
+
+   /*******************************************************************************
+    ** Record the outcome of a group's rows in one update action.
+    *******************************************************************************/
+   private void finish(List<QRecord> rows, DeliveryResult result, Instant now) throws QException
+   {
+      List<QRecord> updates = new ArrayList<>();
+      for(QRecord row : rows)
+      {
+         updates.add(outcome(row, result, now));
+      }
+      AlertsDb.updateAll(AlertsDelivery.TABLE_NAME, updates);
+   }
+
+
+
+   /*******************************************************************************
+    ** One row's outcome, as the update to store.
+    *******************************************************************************/
+   private static QRecord outcome(QRecord row, DeliveryResult result, Instant now)
    {
       int     attempts = (row.getValueInteger("attempts") == null ? 0 : row.getValueInteger("attempts")) + 1;
       QRecord update   = new QRecord().withValue("id", row.getValue("id")).withValue("attempts", attempts).withValue("claimedUntil", null);
@@ -291,7 +320,7 @@ public class DeliveryWorker
          }
          default -> throw (new IllegalStateException("Unexpected outcome " + result.outcome()));
       }
-      AlertsDb.update(AlertsDelivery.TABLE_NAME, update);
+      return (update);
    }
 
 
@@ -346,13 +375,13 @@ public class DeliveryWorker
 
 
    /*******************************************************************************
-    ** A row by id, or null (no exception), for caches.
+    ** A type or group by id, or null (no exception).
     *******************************************************************************/
-   private static QRecord quietly(String tableName, Integer id)
+   private QRecord quietly(String tableName, Integer id)
    {
       try
       {
-         return (AlertsDb.byId(tableName, id));
+         return (AlertsType.TABLE_NAME.equals(tableName) ? runtime.getReference().type(id) : runtime.getReference().group(id));
       }
       catch(QException e)
       {

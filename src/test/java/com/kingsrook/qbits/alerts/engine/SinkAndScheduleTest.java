@@ -17,6 +17,7 @@
 package com.kingsrook.qbits.alerts.engine;
 
 
+import java.time.Instant;
 import java.util.List;
 import com.kingsrook.qbits.alerts.AlertsQBitConfig;
 import com.kingsrook.qbits.alerts.BaseAlertsTest;
@@ -135,6 +136,41 @@ class SinkAndScheduleTest extends BaseAlertsTest
       List<QRecord> alerts = all(AlertsAlert.TABLE_NAME);
       assertThat(alerts.get(0).getValueString("status")).isEqualTo("RESOLVED");
       assertThat(all(AlertsHeartbeat.TABLE_NAME)).hasSize(1);
+   }
+
+
+
+   /*******************************************************************************
+    ** One drained batch is recorded in queue order: a resolve closes only what
+    ** was raised before it, resolves for alerts that are not open do nothing,
+    ** and each heartbeat of a key is counted.
+    *******************************************************************************/
+   @Test
+   void testBatchKeepsOrder() throws Exception
+   {
+      Instant at = clock.instant();
+      runtime.getSink().process(List.of(
+         new QbitAlertsSink.Resolve(new AlertResolution("test.batch.a", null, "nothing is open yet")),
+         new QbitAlertsSink.Raise(new AlertSignal("test.batch.a").withTitle("A")),
+         new QbitAlertsSink.Beat("batch.beat", at),
+         new QbitAlertsSink.Raise(new AlertSignal("test.batch.b").withTitle("B")),
+         new QbitAlertsSink.Resolve(new AlertResolution("test.batch.a", null, "done")),
+         new QbitAlertsSink.Resolve(new AlertResolution("test.batch.never", null, "never raised")),
+         new QbitAlertsSink.Beat("batch.beat", at.plusSeconds(5)),
+         new QbitAlertsSink.Resolve(new AlertResolution("test.batch.b", "another-key", "not this key")),
+         new QbitAlertsSink.Beat("batch.other", at),
+         new QbitAlertsSink.Raise(new AlertSignal("test.batch.c").withTitle("C")),
+         new QbitAlertsSink.Resolve(new AlertResolution("test.batch.c", null, "done"))));
+
+      List<QRecord> alerts = all(AlertsAlert.TABLE_NAME);
+      assertThat(alerts).extracting(alert -> alert.getValueString("title") + " " + alert.getValueString("status")).containsExactlyInAnyOrder("A RESOLVED", "B OPEN", "C RESOLVED");
+      assertThat(alerts).filteredOn(alert -> "A".equals(alert.getValueString("title"))).singleElement().satisfies(alert -> assertThat(alert.getValueString("resolutionNote")).isEqualTo("done"));
+      assertThat(all(AlertsHeartbeat.TABLE_NAME)).extracting(beat -> beat.getValueString("heartbeatKey") + " " + beat.getValueInteger("beatCount") + " " + beat.getValueInstant("lastBeatAt"))
+         .containsExactlyInAnyOrder("batch.beat 2 " + at.plusSeconds(5), "batch.other 1 " + at);
+
+      runtime.getSink().process(List.of(new QbitAlertsSink.Beat("batch.beat", at.plusSeconds(9)), new QbitAlertsSink.Beat("batch.other", at.plusSeconds(9)), new QbitAlertsSink.Beat("batch.new", at)));
+      assertThat(all(AlertsHeartbeat.TABLE_NAME)).extracting(beat -> beat.getValueString("heartbeatKey") + " " + beat.getValueInteger("beatCount"))
+         .containsExactlyInAnyOrder("batch.beat 3", "batch.other 2", "batch.new 1");
    }
 
 

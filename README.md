@@ -263,7 +263,9 @@ stop timed notifications. Suppressed deliveries still count as escalation attemp
 
 Each alert's delivery rows, timeline and progress commit together. The persisted
 `timedNotificationCheckedAt` prevents duplicate attempts in the same minute,
-including when no recipient is eligible. Run this job on **one scheduler node**;
+including when no recipient is eligible. It is written when a reminder or an
+escalation step is attempted; a tick that finds nothing due for an alert does
+not write the alert. Run this job on **one scheduler node**;
 there is no distributed lock between scheduler nodes. No ESCALATION feature
 switch exists in the current config; enable or disable individual policies.
 
