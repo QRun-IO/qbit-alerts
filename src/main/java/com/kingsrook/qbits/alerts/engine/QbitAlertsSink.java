@@ -18,7 +18,12 @@ package com.kingsrook.qbits.alerts.engine;
 
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,6 +39,7 @@ import com.kingsrook.qqq.backend.core.alerts.AlertSignal;
 import com.kingsrook.qqq.backend.core.alerts.AlertSinkInterface;
 import com.kingsrook.qqq.backend.core.alerts.NotificationSignal;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
+import com.kingsrook.qqq.backend.core.utils.StringUtils;
 import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
@@ -44,6 +50,9 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
  ** is dropped and counted and alerts.sink.overflow is raised once; past 1,000
  ** signals a minute for one type, signals are counted, not stored, and
  ** alerts.producer.flood is raised (section 7.5).
+ **
+ ** The queue is drained in batches (process), so a burst costs fewer
+ ** statements than the same signals one at a time.
  **
  ** With synchronousSink (tests), signals are processed on the caller's
  ** thread.
@@ -59,9 +68,10 @@ public class QbitAlertsSink implements AlertSinkInterface
    static final int FLOOD_PER_MINUTE    = 1_000;
    static final long POLL_MILLIS        = 200;
    static final long STOP_WAIT_MILLIS   = 10_000;
+   static final int MAX_BATCH           = 500;
 
    private final AlertsRuntime          runtime;
-   private final BlockingQueue<Runnable> queue = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
+   private final BlockingQueue<Queued>  queue = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
    private final AtomicBoolean          started = new AtomicBoolean(false);
    private final AtomicBoolean          overflowRaised = new AtomicBoolean(false);
    private final AtomicLong             dropped = new AtomicLong();
@@ -69,6 +79,60 @@ public class QbitAlertsSink implements AlertSinkInterface
    private volatile long                minute = -1;
    private volatile Thread              drainThread;
    private volatile boolean             stopping = false;
+
+
+
+   /*******************************************************************************
+    ** One queued producer call.
+    *******************************************************************************/
+   sealed interface Queued permits Raise, Resolve, Beat, Notify
+   {
+   }
+
+
+
+   /*******************************************************************************
+    ** A raise.
+    **
+    ** @param signal the signal
+    *******************************************************************************/
+   record Raise(AlertSignal signal) implements Queued
+   {
+   }
+
+
+
+   /*******************************************************************************
+    ** A resolve.
+    **
+    ** @param resolution the resolution
+    *******************************************************************************/
+   record Resolve(AlertResolution resolution) implements Queued
+   {
+   }
+
+
+
+   /*******************************************************************************
+    ** A heartbeat.
+    **
+    ** @param heartbeatKey the key
+    ** @param at           when it beat
+    *******************************************************************************/
+   record Beat(String heartbeatKey, Instant at) implements Queued
+   {
+   }
+
+
+
+   /*******************************************************************************
+    ** A notification.
+    **
+    ** @param signal the signal
+    *******************************************************************************/
+   record Notify(NotificationSignal signal) implements Queued
+   {
+   }
 
 
 
@@ -101,7 +165,7 @@ public class QbitAlertsSink implements AlertSinkInterface
          dropped.incrementAndGet();
          return;
       }
-      submit(() -> runtime.getEngine().raise(signal));
+      submit(new Raise(signal));
    }
 
 
@@ -116,7 +180,7 @@ public class QbitAlertsSink implements AlertSinkInterface
       {
          return;
       }
-      submit(() -> runtime.getEngine().resolve(resolution.getAlertTypeName(), resolution.getEffectiveDedupKey(), Resolution.PRODUCER, null, resolution.getNote()));
+      submit(new Resolve(resolution));
    }
 
 
@@ -128,7 +192,7 @@ public class QbitAlertsSink implements AlertSinkInterface
    public void heartbeat(String heartbeatKey, Instant at)
    {
       Instant when = at == null ? runtime.now() : at;
-      submit(() -> runtime.getEngine().heartbeat(heartbeatKey, when));
+      submit(new Beat(heartbeatKey, when));
    }
 
 
@@ -148,7 +212,7 @@ public class QbitAlertsSink implements AlertSinkInterface
       {
          signal.setOccurredAt(runtime.now());
       }
-      submit(() -> runtime.getNotifications().notify(signal));
+      submit(new Notify(signal));
    }
 
 
@@ -158,10 +222,11 @@ public class QbitAlertsSink implements AlertSinkInterface
     *******************************************************************************/
    public void flush()
    {
-      Runnable work;
-      while((work = queue.poll()) != null)
+      List<Queued> batch = new ArrayList<>();
+      while(queue.drainTo(batch, MAX_BATCH) > 0)
       {
-         work.run();
+         process(batch);
+         batch.clear();
       }
    }
 
@@ -211,30 +276,166 @@ public class QbitAlertsSink implements AlertSinkInterface
 
 
    /*******************************************************************************
-    ** Queue (or, synchronously, run) one piece of engine work.
+    ** Record what was queued, in order, with two savings for a batch (what
+    ** producers send all day is resolves for alerts that are not open and
+    ** heartbeats, a statement or three each when taken one at a time):
+    ** - consecutive resolves are checked against the open alerts in one query,
+    **   and only those with an open alert are resolved;
+    ** - heartbeats (which nothing else in the batch reads) are written once per
+    **   key, after the rest.
+    ** A batch of one is recorded exactly as a single call. Never throws.
     *******************************************************************************/
-   private void submit(EngineWork work)
+   void process(List<Queued> batch)
    {
-      Runnable runnable = () ->
+      Map<String, Instant> latestBeat = new LinkedHashMap<>();
+      Map<String, Integer> beatCount  = new HashMap<>();
+      List<Queued>         rest       = new ArrayList<>();
+      for(Queued item : batch)
+      {
+         if(item instanceof Beat beat)
+         {
+            if(StringUtils.hasContent(beat.heartbeatKey()))
+            {
+               latestBeat.put(beat.heartbeatKey(), beat.at());
+               beatCount.merge(beat.heartbeatKey(), 1, Integer::sum);
+            }
+         }
+         else
+         {
+            rest.add(item);
+         }
+      }
+
+      int index = 0;
+      while(index < rest.size())
+      {
+         int end = index;
+         while(end < rest.size() && rest.get(end) instanceof Resolve)
+         {
+            end++;
+         }
+         if(end - index > 1)
+         {
+            resolveRun(rest.subList(index, end));
+            index = end;
+         }
+         else
+         {
+            one(rest.get(index));
+            index++;
+         }
+      }
+
+      if(latestBeat.size() == 1 && beatCount.values().iterator().next() == 1)
+      {
+         Map.Entry<String, Instant> beat = latestBeat.entrySet().iterator().next();
+         one(new Beat(beat.getKey(), beat.getValue()));
+      }
+      else if(!latestBeat.isEmpty())
       {
          try
          {
-            work.run();
+            runtime.getEngine().heartbeats(latestBeat, beatCount);
          }
          catch(Exception e)
          {
-            LOG.warn("Error recording an alert signal", e);
+            LOG.warn("Error recording heartbeats together; recording each", e);
+            latestBeat.forEach((key, at) -> one(new Beat(key, at)));
          }
-      };
+      }
+   }
 
+
+
+   /*******************************************************************************
+    ** Several resolves in a row: one query finds which of them have an open
+    ** alert; the others have nothing to resolve.
+    *******************************************************************************/
+   private void resolveRun(List<Queued> run)
+   {
+      Set<String> open;
+      try
+      {
+         List<String> keys = new ArrayList<>();
+         for(Queued item : run)
+         {
+            keys.add(openKey(((Resolve) item).resolution()));
+         }
+         open = runtime.asSystem(() -> runtime.getEngine().openKeys(keys));
+      }
+      catch(Exception e)
+      {
+         LOG.warn("Error checking open alerts for queued resolves; resolving each", e);
+         run.forEach(this::one);
+         return;
+      }
+      for(Queued item : run)
+      {
+         if(open.contains(openKey(((Resolve) item).resolution())))
+         {
+            one(item);
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The open key a resolution closes (as AlertsEngine.resolve computes it).
+    *******************************************************************************/
+   private static String openKey(AlertResolution resolution)
+   {
+      String dedupKey = resolution.getEffectiveDedupKey();
+      return (AlertsEngine.openKey(resolution.getAlertTypeName(), StringUtils.hasContent(dedupKey) ? dedupKey : resolution.getAlertTypeName()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Record one queued call; a failure is logged, never thrown.
+    *******************************************************************************/
+   private void one(Queued item)
+   {
+      try
+      {
+         if(item instanceof Raise raise)
+         {
+            runtime.getEngine().raise(raise.signal());
+         }
+         else if(item instanceof Resolve resolve)
+         {
+            runtime.getEngine().resolve(resolve.resolution().getAlertTypeName(), resolve.resolution().getEffectiveDedupKey(), Resolution.PRODUCER, null, resolve.resolution().getNote());
+         }
+         else if(item instanceof Beat beat)
+         {
+            runtime.getEngine().heartbeat(beat.heartbeatKey(), beat.at());
+         }
+         else if(item instanceof Notify notify)
+         {
+            runtime.getNotifications().notify(notify.signal());
+         }
+      }
+      catch(Exception e)
+      {
+         LOG.warn("Error recording an alert signal", e);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Queue (or, synchronously, record) one producer call.
+    *******************************************************************************/
+   private void submit(Queued item)
+   {
       if(Boolean.TRUE.equals(runtime.getConfig().getSynchronousSink()))
       {
-         runnable.run();
+         process(List.of(item));
          return;
       }
 
       startIfNeeded();
-      if(!queue.offer(runnable))
+      if(!queue.offer(item))
       {
          dropped.incrementAndGet();
          if(overflowRaised.compareAndSet(false, true))
@@ -265,7 +466,7 @@ public class QbitAlertsSink implements AlertSinkInterface
       int count = perMinute.computeIfAbsent(alertTypeName, key -> new AtomicInteger()).incrementAndGet();
       if(count == FLOOD_PER_MINUTE + 1 && !FLOOD_TYPE.equals(alertTypeName))
       {
-         submit(() -> runtime.getEngine().raise(new AlertSignal(FLOOD_TYPE)
+         submit(new Raise(new AlertSignal(FLOOD_TYPE)
             .withDedupKey(alertTypeName)
             .withSeverity(AlertSeverity.WARNING)
             .withTitle("A producer is flooding alert signals")
@@ -291,10 +492,13 @@ public class QbitAlertsSink implements AlertSinkInterface
             {
                try
                {
-                  Runnable work = queue.poll(POLL_MILLIS, TimeUnit.MILLISECONDS);
-                  if(work != null)
+                  Queued first = queue.poll(POLL_MILLIS, TimeUnit.MILLISECONDS);
+                  if(first != null)
                   {
-                     work.run();
+                     List<Queued> batch = new ArrayList<>();
+                     batch.add(first);
+                     queue.drainTo(batch, MAX_BATCH - 1);
+                     process(batch);
                   }
                }
                catch(InterruptedException e)

@@ -19,6 +19,7 @@ package com.kingsrook.qbits.alerts.notifications;
 
 
 import java.io.Serializable;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -75,8 +76,12 @@ public class NotificationService
 
    static final int BATCH = 500;
 
+   static final Duration PURGE_EVERY = Duration.ofHours(1);
+
    private final AlertsRuntime          runtime;
    private final AlertsAudienceResolver resolver;
+
+   private volatile Instant lastPurgeAt;
 
 
 
@@ -301,6 +306,25 @@ public class NotificationService
          deleteWithRecipients(new ArrayList<>(ids));
          return (ids.size());
       }));
+   }
+
+
+
+   /*******************************************************************************
+    ** purge(), at most once every PURGE_EVERY on this node (the delivery job
+    ** calls this on every tick; retention is counted in days, so an hourly
+    ** purge deletes the same rows).
+    *******************************************************************************/
+   public int purgeIfDue() throws QException
+   {
+      Instant now  = runtime.now();
+      Instant last = lastPurgeAt;
+      if(last != null && !now.isBefore(last) && now.isBefore(last.plus(PURGE_EVERY)))
+      {
+         return (0);
+      }
+      lastPurgeAt = now;
+      return (purge());
    }
 
 

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Properties;
 import com.kingsrook.qbits.alerts.delivery.DeliveryWorker;
 import com.kingsrook.qbits.alerts.engine.AlertsProcessListener;
+import com.kingsrook.qbits.alerts.engine.AlertsReferenceCacheListener;
 import com.kingsrook.qbits.alerts.engine.AlertsSinkAdapter;
 import com.kingsrook.qbits.alerts.engine.MonitorEvaluator;
 import com.kingsrook.qbits.alerts.engine.QbitAlertsSink;
@@ -241,6 +242,12 @@ public class AlertsQBitProducer implements QBitMetaDataProducer<AlertsQBitConfig
       if(qInstance.getProcessLifecycleListeners() == null || qInstance.getProcessLifecycleListeners().stream().noneMatch(ref -> ref != null && listener.equals(ref.getName())))
       {
          qInstance.withProcessLifecycleListener(new QCodeReference(AlertsProcessListener.class));
+      }
+
+      String cacheListener = AlertsReferenceCacheListener.class.getName();
+      if(qInstance.getRecordChangeListeners() == null || qInstance.getRecordChangeListeners().stream().noneMatch(ref -> ref != null && cacheListener.equals(ref.getName())))
+      {
+         qInstance.withRecordChangeListener(new QCodeReference(AlertsReferenceCacheListener.class));
       }
 
       if(Boolean.TRUE.equals(qBitConfig.getPreferencesSectionEnabled()) && isPreferencesAvailable())

@@ -78,7 +78,7 @@ public final class AlertsScheduledSteps
          AlertsRuntime runtime = AlertsRuntime.get();
          runtime.getSink().flush();
          runtime.getNotifications().sendDue();
-         runtime.getNotifications().purge();
+         runtime.getNotifications().purgeIfDue();
          new NotificationEmailer(runtime).run();
          new NotificationSlackSender(runtime).run();
          output.addValue(OUTPUT_COUNT, runtime.getDeliveryWorker().deliverDue());

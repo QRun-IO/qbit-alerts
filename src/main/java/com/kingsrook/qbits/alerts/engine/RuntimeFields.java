@@ -21,12 +21,14 @@ import java.util.Map;
 import java.util.Set;
 import com.kingsrook.qbits.alerts.model.AlertsAlert;
 import com.kingsrook.qbits.alerts.model.AlertsMonitor;
+import com.kingsrook.qbits.alerts.model.AlertsType;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 
 
 /*******************************************************************************
- ** Engine bookkeeping columns: evaluation leases, run results and notification
- ** timers that change on every scheduler pass. An update that touches only
+ ** Engine bookkeeping columns: evaluation leases, run results, notification
+ ** timers and a type's open count and last-raised time, which change on every
+ ** scheduler pass or raise. An update that touches only
  ** these (plus the primary key and modifyDate) is not record-audited; the core
  ** FIELD audit would otherwise write an audit row per monitor run and per
  ** reminder check. Any update that also changes a configuration or alert-state
@@ -42,7 +44,8 @@ public final class RuntimeFields
    private static final Map<String, Set<String>> BY_TABLE = Map.of(
       AlertsMonitor.TABLE_NAME, Set.of("claimedBy", "claimedUntil", "lastRunAt", "nextRunAt", "lastStatus", "lastValue", "lastError",
          "lastElapsedMs", "consecutiveFailures", "conditionSince"),
-      AlertsAlert.TABLE_NAME, Set.of("timedNotificationCheckedAt", "lastNotifiedAt", "recordRefCount"));
+      AlertsAlert.TABLE_NAME, Set.of("timedNotificationCheckedAt", "lastNotifiedAt", "recordRefCount"),
+      AlertsType.TABLE_NAME, AlertsReferenceCache.TYPE_COUNTER_FIELDS);
 
 
 

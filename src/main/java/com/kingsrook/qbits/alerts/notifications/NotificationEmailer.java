@@ -26,6 +26,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -159,12 +160,14 @@ public class NotificationEmailer
          }
 
          Map<String, QRecord> settings = new HashMap<>();
+         Set<String> settingsRead = new HashSet<>();
          int sent = 0;
          int skipped = 0;
          int failed = 0;
          Map<String, List<QRecord[]>> digests = new LinkedHashMap<>();
          int afterId = 0;
-         while(true)
+         boolean lastPage = false;
+         while(!lastPage)
          {
             List<QRecord> recipients = AlertsDb.query(AlertsNotificationRecipient.TABLE_NAME, new QQueryFilter()
                .withSubFilter(eligible)
@@ -174,15 +177,30 @@ public class NotificationEmailer
             {
                break;
             }
+            lastPage = recipients.size() < SCAN;
             afterId = recipients.get(recipients.size() - 1).getValueInteger("id");
             Map<Integer, QRecord> notifications = notifications(recipients, now);
-            Set<String> pageUsers = recipients.stream().map(recipient -> recipient.getValueString("userId")).collect(Collectors.toSet());
-            settings.putAll(userSettings(pageUsers));
-            Map<String, Map<String, QRecord>> requestedPreferences = new HashMap<>();
-            for(QRecord preference : AlertsDb.query(AlertsNotificationPreference.TABLE_NAME, new QQueryFilter()
-               .withCriteria("userId", QCriteriaOperator.IN, new ArrayList<>(pageUsers))))
+            ///////////////////////////////////////////////////////////////////////////
+            // settings: only for users not read on an earlier page; preferences of  //
+            // every mode: only for the users of REQUESTED rows, which are the only  //
+            // rows that use them                                                    //
+            ///////////////////////////////////////////////////////////////////////////
+            Set<String> pageUsers = recipients.stream().map(recipient -> recipient.getValueString("userId")).filter(userId -> !settingsRead.contains(userId)).collect(Collectors.toSet());
+            if(!pageUsers.isEmpty())
             {
-               requestedPreferences.computeIfAbsent(preference.getValueString("userId"), k -> new HashMap<>()).put(preference.getValueString("category"), preference);
+               settings.putAll(userSettings(pageUsers));
+               settingsRead.addAll(pageUsers);
+            }
+            Set<String> requestedUsers = recipients.stream().filter(recipient -> EmailStatus.REQUESTED.name().equals(recipient.getValueString("emailStatus")))
+               .map(recipient -> recipient.getValueString("userId")).collect(Collectors.toSet());
+            Map<String, Map<String, QRecord>> requestedPreferences = new HashMap<>();
+            if(!requestedUsers.isEmpty())
+            {
+               for(QRecord preference : AlertsDb.query(AlertsNotificationPreference.TABLE_NAME, new QQueryFilter()
+                  .withCriteria("userId", QCriteriaOperator.IN, new ArrayList<>(requestedUsers))))
+               {
+                  requestedPreferences.computeIfAbsent(preference.getValueString("userId"), k -> new HashMap<>()).put(preference.getValueString("category"), preference);
+               }
             }
             for(QRecord recipient : recipients)
             {
