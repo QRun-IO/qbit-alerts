@@ -124,7 +124,8 @@ class AlertsTablesGuardrailTest extends BaseAlertsTest
    void everyTableHasEmptyStateHelp() throws Exception
    {
       // Core adds bulk CRUD processes during validation; the qbit owns its declared actions and jobs.
-      var processes = AlertsProcessesMetaDataProducer.buildProcesses(config).stream().map(process -> process.getName()).toList();
+      var processes = new java.util.ArrayList<>(AlertsProcessesMetaDataProducer.buildProcesses(config).stream().map(process -> process.getName()).toList());
+      AlertsProcessesMetaDataProducer.buildCreateForUserProcesses(config).forEach(process -> processes.add(process.getName()));
       HelpBundleAssertions.forInstance(qInstance)
          .bundles("help/qbit-alerts.yaml")
          .owning(target -> "process".equals(target.kind()) ? processes.contains(target.name()) : target.name().startsWith("alerts"))

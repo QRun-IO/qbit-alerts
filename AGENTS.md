@@ -22,7 +22,7 @@ Packages:
 - `model`: entities, generated from one schema together with the changelog and the test DDL. If you change a table, change all three.
 - `engine`: the state machine (`AlertsEngine`), routing (`AlertRouter`), monitors (`MonitorEvaluator`), type sync, the sink and the process listener.
 - `delivery`: channels, rendering, redaction and the delivery worker.
-- `processes`: the record actions (`AlertsAction`, `AlertsActionSteps`) and the scheduled steps.
+- `processes`: the record actions (`AlertsAction`, `AlertsActionSteps`), the admin's create-for-another-user table actions (`AlertsCreateForUser`) and the scheduled steps.
 - `home`: the Alerts home and `AlertSummaryLoader`.
 - `api`: the bell and record-panel routes.
 - `notifications`: core RC.6 notification delivery, audience resolution and email; all producer types come from `com.kingsrook.qqq.backend.core.alerts`.

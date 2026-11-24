@@ -117,10 +117,12 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
          }
          else if(AlertsNotificationPreference.TABLE_NAME.equals(tableName))
          {
-            if(!isAlertsAdmin() || record.getValue("userId") == null)
-            {
-               record.setValue("userId", userId);
-            }
+            ////////////////////////////////////////////////////////////////////////
+            // the user is not set in a person's save: theirs is stamped; an     //
+            // admin creates one for someone else with the table's action        //
+            // (AlertsCreateForUser), which is the qbit's own write              //
+            ////////////////////////////////////////////////////////////////////////
+            AlertsSubscriptionCustomizer.stampUser(record, insertInput.getInputSource(), userId, isAlertsAdmin());
             checkPreference(record);
          }
       }
@@ -162,10 +164,19 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
          }
          else if(AlertsNotificationPreference.TABLE_NAME.equals(tableName))
          {
+            ////////////////////////////////////////////////////////////////////////
+            // the stored row, whatever type the id arrived as (a route sends    //
+            // text): its user is not changed in a save, and its category        //
+            // decides what may be muted                                         //
+            ////////////////////////////////////////////////////////////////////////
+            Optional<QRecord> stored = oldRecordList.flatMap(old -> old.stream().filter(o -> o.getValue("id") != null && String.valueOf(o.getValue("id")).equals(String.valueOf(record.getValue("id")))).findFirst());
+            if(AlertsSubscriptionCustomizer.changesUser(updateInput.getInputSource(), record, stored.orElse(null)))
+            {
+               record.addError(new BadInputStatusMessage(AlertsSubscriptionCustomizer.USER_NOT_CHANGED_MESSAGE));
+            }
             record.removeValue("userId");
             QRecord merged = new QRecord(record);
-            oldRecordList.flatMap(old -> old.stream().filter(o -> o.getValue("id") != null && o.getValue("id").equals(record.getValue("id"))).findFirst())
-               .ifPresent(old -> old.getValues().forEach((field, value) -> merged.getValues().putIfAbsent(field, value)));
+            stored.ifPresent(old -> old.getValues().forEach((field, value) -> merged.getValues().putIfAbsent(field, value)));
             checkPreference(merged);
             merged.getErrors().forEach(record::addError);
          }

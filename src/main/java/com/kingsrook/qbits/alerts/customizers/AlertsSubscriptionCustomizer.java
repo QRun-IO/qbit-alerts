@@ -18,6 +18,7 @@ package com.kingsrook.qbits.alerts.customizers;
 
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import com.kingsrook.qbits.alerts.AlertsQBitConfig;
 import com.kingsrook.qbits.alerts.AlertsSecurity;
@@ -25,15 +26,19 @@ import com.kingsrook.qbits.alerts.model.AlertsMute;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues;
 import com.kingsrook.qbits.alerts.model.AlertsSubscription;
 import com.kingsrook.qbits.alerts.model.AlertsUserPreference;
+import com.kingsrook.qqq.backend.core.actions.customizers.AbstractPreInsertCustomizer;
 import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.model.actions.tables.InputSource;
+import com.kingsrook.qqq.backend.core.model.actions.tables.QInputSource;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.PermissionDeniedMessage;
+import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
 
 /*******************************************************************************
@@ -42,11 +47,34 @@ import com.kingsrook.qqq.backend.core.model.statusmessages.PermissionDeniedMessa
  **   id is set from the session); only alerts.admin may create team or
  **   channel subscriptions or subscribe someone else.
  ** - My Alert Settings: the user id is the session's.
+ ** - The user of a personal row is not an editable field, so no person's
+ **   save sets it: an admin creates a row for someone else with the table's
+ **   action (AlertsCreateForUser), which is the qbit's own write; a save
+ **   that names another user, or would change a row's user, is refused, for
+ **   an admin as for anyone.
  ** - Mutes: the creator is recorded; only alerts.admin may suppress alerts
  **   (SUPPRESS_ALERTS, a maintenance window), others only silence.
  *******************************************************************************/
 public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
 {
+   public static final String FOR_ANOTHER_USER_MESSAGE = "The user is not set in a save. To create this for another user, use the table's action for it (Subscribe a user, Create for a user).";
+   public static final String USER_NOT_CHANGED_MESSAGE = "The user cannot be changed. Delete this and create one for the other user.";
+
+
+   /*******************************************************************************
+    ** Personal rows: stamp the user before QQQ's required-field and
+    ** record-lock checks, so they check the value this customizer sets. A
+    ** person's own create sends no user (it is not an editable field) and
+    ** still passes the owner lock. Mutes have no such field and are checked
+    ** after QQQ's validations, with their defaults applied, as before.
+    *******************************************************************************/
+   @Override
+   public AbstractPreInsertCustomizer.WhenToRun whenToRunPreInsert(InsertInput insertInput, boolean isPreview)
+   {
+      return (AlertsMute.TABLE_NAME.equals(insertInput.getTableName()) ? AbstractPreInsertCustomizer.WhenToRun.AFTER_ALL_VALIDATIONS : AbstractPreInsertCustomizer.WhenToRun.BEFORE_ALL_VALIDATIONS);
+   }
+
+
 
    /*******************************************************************************
     **
@@ -56,7 +84,7 @@ public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
    {
       for(QRecord record : records)
       {
-         apply(insertInput.getTableName(), record, true);
+         apply(insertInput.getTableName(), record, true, insertInput.getInputSource(), null);
       }
       return (records);
    }
@@ -71,7 +99,8 @@ public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
    {
       for(QRecord record : records)
       {
-         apply(updateInput.getTableName(), record, false);
+         QRecord stored = oldRecordList.flatMap(old -> old.stream().filter(o -> o.getValue("id") != null && String.valueOf(o.getValue("id")).equals(String.valueOf(record.getValue("id")))).findFirst()).orElse(null);
+         apply(updateInput.getTableName(), record, false, updateInput.getInputSource(), stored);
       }
       return (records);
    }
@@ -79,9 +108,51 @@ public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
 
 
    /*******************************************************************************
+    ** The user of a new personal row: the session user, unless an admin's
+    ** write that is not a person's save (the table's action) names someone.
+    ** Naming someone else is refused in a person's save, for an admin as for
+    ** anyone, and in any write by someone who is not an admin. A refused
+    ** record still gets the session user, so the owner lock adds no second,
+    ** misleading error to it.
+    *******************************************************************************/
+   public static void stampUser(QRecord record, InputSource inputSource, String sessionUserId, boolean admin)
+   {
+      String  given   = record.getValueString("userId");
+      boolean another = StringUtils.hasContent(given) && !given.equals(sessionUserId);
+      boolean refused = another && (!admin || inputSource == QInputSource.USER);
+      if(refused)
+      {
+         record.addError(new BadInputStatusMessage(FOR_ANOTHER_USER_MESSAGE));
+      }
+      if(refused || !admin || record.getValue("userId") == null)
+      {
+         record.setValue("userId", sessionUserId);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** True when a person's own save of an existing row carries a user other
+    ** than the stored one (no value and blank are the same).
+    *******************************************************************************/
+   public static boolean changesUser(InputSource inputSource, QRecord record, QRecord stored)
+   {
+      if(inputSource != QInputSource.USER || stored == null || !record.getValues().containsKey("userId"))
+      {
+         return (false);
+      }
+      String given = StringUtils.hasContent(record.getValueString("userId")) ? record.getValueString("userId") : null;
+      String kept  = StringUtils.hasContent(stored.getValueString("userId")) ? stored.getValueString("userId") : null;
+      return (!Objects.equals(given, kept));
+   }
+
+
+
+   /*******************************************************************************
     ** Stamp or check one record.
     *******************************************************************************/
-   static void apply(String tableName, QRecord record, boolean isInsert)
+   static void apply(String tableName, QRecord record, boolean isInsert, InputSource inputSource, QRecord stored)
    {
       if(AlertsSecurity.isSystemUser())
       {
@@ -105,10 +176,14 @@ public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
                   subscriberType = AlertsPossibleValues.SubscriberType.USER.name();
                   record.setValue("subscriberType", subscriberType);
                }
-               if(AlertsPossibleValues.SubscriberType.USER.name().equals(subscriberType) && (!admin || record.getValue("userId") == null))
+               if(AlertsPossibleValues.SubscriberType.USER.name().equals(subscriberType))
                {
-                  record.setValue("userId", userId);
+                  stampUser(record, inputSource, userId, admin);
                }
+            }
+            else if(changesUser(inputSource, record, stored))
+            {
+               record.addError(new BadInputStatusMessage(USER_NOT_CHANGED_MESSAGE));
             }
             if(!admin && subscriberType != null && !AlertsPossibleValues.SubscriberType.USER.name().equals(subscriberType))
             {
@@ -125,9 +200,13 @@ public class AlertsSubscriptionCustomizer implements TableCustomizerInterface
          }
          case AlertsUserPreference.TABLE_NAME ->
          {
-            if(isInsert && (!admin || record.getValue("userId") == null))
+            if(isInsert)
             {
-               record.setValue("userId", userId);
+               stampUser(record, inputSource, userId, admin);
+            }
+            else if(changesUser(inputSource, record, stored))
+            {
+               record.addError(new BadInputStatusMessage(USER_NOT_CHANGED_MESSAGE));
             }
          }
          case AlertsMute.TABLE_NAME ->

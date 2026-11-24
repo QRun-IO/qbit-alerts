@@ -1,5 +1,16 @@
 # Upgrading
 
+## Unreleased: personal rows for another user are created with an action
+
+The user of a subscription, an alert settings row (`alerts_user_preference`) and a notification settings row (`alerts_notification_preference`) is not an editable field. It used to be set by an Alerts admin in an ordinary create (and, for subscriptions and alert settings, changed in an ordinary update). Now no save sets it:
+
+- **A person's own create sends no user.** The row is the session user's. This now works for subscriptions and alert settings too; before, those two needed the client to send the person's own id. A client that still sends the person's own id keeps working on a QQQ core that accepts a person's value for a field that is not editable, and is refused on a core that does not: stop sending it.
+- **An Alerts admin creates a row for someone else with a table action**, not with the create form: `alertsSubscribeUser` on Subscriptions, `alertsCreateAlertSettingsForUser` on My Alert Settings, `alertsCreateNotificationSettingsForUser` on My Notification Settings. Each needs `alerts.admin`, which admins already hold; nothing new to grant. Over the UI API: `POST /qqq/v1/processes/<name>/init`, then `POST /qqq/v1/processes/<name>/{processUUID}/step/input` with `values={"alertsForUserId":"<user id>", ...the row's fields by their table names...}`. A client that lists a table's processes needs no change: the action appears for admins, with its form.
+- **A save that names another user, or changes a row's user, is refused** with 400, for an admin as for anyone. To move a subscription to someone else, delete it and create one for them. A client that sends a whole record back on save, with the stored user, keeps working.
+- **Your own code** that inserts these rows for other users in an admin's session through `InsertAction` with the default (system) input source keeps working, as does anything written as the system user. Code that did so in a session without `alerts.admin` now gets an error on the record where the row was stored as the session user's (notification settings) or refused by the owner lock (the other two).
+
+No schema change, no setting. Behaviour is the same on every QQQ core the qbit runs on; the actions do not depend on how the core treats a person's write of a field that is not editable.
+
 ## Unreleased: fewer statements from the scheduled jobs
 
 1. **Nothing to add for a host that includes `alerts.changelog.sql`.** Changeset 55 (index `ix_alerts_alert_flapping`) runs with the host's next migration. A host that copied the DDL instead adds `CREATE INDEX IF NOT EXISTS ix_alerts_alert_flapping ON alerts_alert (flapping);`.
