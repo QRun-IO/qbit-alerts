@@ -368,7 +368,7 @@ entries:
   content: |
     A subscription ties a **who** (yourself, a team or a channel) to a **what** (everything, a group, an alert type, a monitor, a table, a record or an attribute) and a minimum severity. When an alert event matches, the notification goes out, unless something suppresses it, such as a mute, a paused user, a disabled channel or the rate limit. Every suppressed notification is listed in the **{{label:alerts_delivery}}** with its reason.
 
-    Anyone with Alerts access can subscribe themselves. You see your own subscriptions; Alerts admins see everyone's. Only Alerts admins can subscribe a team or a channel, or someone else. The first time an admin opens Alerts, a starter subscription is created for them: everything at the configured minimum severity (Error by default), to the in-app bell.
+    Anyone with Alerts access can subscribe themselves. You see your own subscriptions; Alerts admins see everyone's. Only Alerts admins can subscribe a team or a channel. An Alerts admin subscribes someone else with the **{{label:alertsSubscribeUser}}** action; the user is never set or changed in a save. The first time an admin opens Alerts, a starter subscription is created for them: everything at the configured minimum severity (Error by default), to the in-app bell.
 
     The **Subscribe me** action on a type, group or monitor creates one for you.
 
@@ -388,11 +388,11 @@ entries:
 - key: table:alerts_subscription;field:subscriberType
   summary: Who gets notified.
   content: |
-    - **{{label:alerts_subscription.userId}}:** one person; you, unless an admin picks someone else.
+    - **{{label:alerts_subscription.userId}}:** one person. A subscription you create is yours; an admin subscribes someone else with the **{{label:alertsSubscribeUser}}** action.
     - **{{label:alerts_subscription.teamId}}:** every member of a team (admins only).
     - **{{label:alerts_subscription.channelId}}:** a shared channel such as an email list or webhook (admins only).
 
-    Choose a team or channel in the matching field below.
+    Choose a team or channel in the matching field below. A subscription stays the kind it was created as: to change between a person and a team or channel, delete it and create another.
 - key: table:alerts_subscription;field:channelId
   summary: The channel to notify; required when the subscriber type is Channel.
 - key: table:alerts_subscription;field:minSeverity
@@ -415,6 +415,8 @@ entries:
   summary: Who created the subscription; filled in automatically.
 - key: table:alerts_subscription;field:userId
   summary: The person this subscription notifies; filled in automatically with you when you create one.
+  content: |
+    It is never edited. An Alerts admin creates a subscription for someone else with the **{{label:alertsSubscribeUser}}** action.
 - key: table:alerts_subscription;field:events
   summary: Which kinds of notification to send, as a comma-separated list; empty means all.
   content: |
@@ -452,7 +454,7 @@ entries:
 
     Quiet hours and pauses suppress personal push channels while leaving the in-app bell available. Your digest hour controls daily digests. Your notification categories are set in **{{label:alerts_notification_preference}}**.
 
-    **How rows get created:** Created with defaults the first time you open Alerts. You can edit your own delivery choices here.
+    **How rows get created:** Created with defaults the first time you open Alerts. You can edit your own delivery choices here. An Alerts admin creates the row of someone who has not opened Alerts yet with the **{{label:alertsCreateAlertSettingsForUser}}** action.
 - key: table:alerts_user_preference;section:identity
   summary: Who these settings belong to and where your email goes.
 - key: table:alerts_user_preference;section:delivery
@@ -653,7 +655,7 @@ entries:
 
     **What it does:**
     - **Silence Notifications:** alerts still open and update, but no notifications go out. Any user who can add mutes may create one.
-    - **Suppress Alerts:** a maintenance window. Matching alerts are not raised at all and monitors skip their checks. Only Alerts admins can create one.
+    - **Suppress Alerts:** a maintenance window. Matching alerts are not raised at all and monitors skip their checks. Only Alerts admins can create, change or delete one.
 
     A mute applies between its start and end times, and only while it is turned on. It covers all alerts, or one group, alert type, monitor, table, record or attribute. The **Mute** action on alerts, types, groups and monitors creates one quickly, asking for a reason and a number of minutes (60 by default).
 
@@ -686,7 +688,7 @@ entries:
   summary: Whether the mute only silences notifications or stops matching alerts being raised at all.
   content: |
     - **Silence Notifications**: alerts still open and show in the list, but nobody is notified.
-    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and monitors it covers are not checked. Only alerts admins can create these.
+    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and monitors it covers are not checked. Only alerts admins can create, change or delete these.
 - key: table:alerts_mute;field:enabled
   summary: Turn the mute off without deleting it. It only applies while enabled and inside its time window.
 - key: table:alerts_mute;field:createdByUserId
@@ -965,7 +967,7 @@ entries:
 
     See also **{{label:alerts_user_preference}}**.
 
-    **How rows get created:** Save your per-category choices to override the defaults. Without a saved choice, in-app delivery is enabled and email and Slack are off. Security cannot be muted in-app.
+    **How rows get created:** Save your per-category choices to override the defaults. Without a saved choice, in-app delivery is enabled and email and Slack are off. Security cannot be muted in-app. An Alerts admin creates a category's settings for someone else with the **{{label:alertsCreateNotificationSettingsForUser}}** action.
 - key: table:alerts_notification_preference;section:identity
   summary: Whose settings these are and which category they cover.
 - key: table:alerts_notification_preference;section:system
@@ -1040,6 +1042,30 @@ entries:
   summary: How many minutes to silence notifications for. Defaults to 60; anything below 1 is treated as 60.
 - key: process:alertsMuteAlert;field:alertsNote
   summary: Why you are muting. Required, and saved on the mute.
+- key: process:alertsSubscribeUser;slot:help
+  summary: Create a subscription for another user. For Alerts admins.
+  content: |
+    Enter the id of the user and fill in the subscription as you would your own: what it covers, the minimum severity, the events and the delivery. Fields you leave alone take the same defaults as a new subscription. The subscription belongs to that user, who can change it or turn it off; it records you as its creator.
+
+    This action is how someone else is subscribed: the user of a subscription is never set or changed in a save. To subscribe yourself, use New or **Subscribe me** on a type, group or monitor. To subscribe a team or a channel, use New.
+- key: process:alertsSubscribeUser;field:alertsForUserId
+  summary: The id of the user the subscription is for, as they sign in.
+- key: process:alertsCreateAlertSettingsForUser;slot:help
+  summary: Create the alert settings row of another user. For Alerts admins.
+  content: |
+    Each person has one row of alert settings, normally created the first time they open Alerts. Use this to set someone up before that: enter the id of the user and their delivery choices. Fields you leave alone take the usual defaults. It is refused when the user already has a row; edit that row instead.
+
+    The user of a settings row is never set or changed in a save.
+- key: process:alertsCreateAlertSettingsForUser;field:alertsForUserId
+  summary: The id of the user the settings are for, as they sign in.
+- key: process:alertsCreateNotificationSettingsForUser;slot:help
+  summary: Create the notification settings of another user for one category. For Alerts admins.
+  content: |
+    Enter the id of the user, choose the category and the in-app, email and Slack choices. Fields you leave alone take the usual defaults. It is refused when the user already has settings for that category (edit that row instead), and security notices cannot be muted in-app for anyone.
+
+    The user of a settings row is never set or changed in a save.
+- key: process:alertsCreateNotificationSettingsForUser;field:alertsForUserId
+  summary: The id of the user the settings are for, as they sign in.
 - key: process:alertsSubscribeToType;slot:help
   summary: Get notified about alerts of this type.
   content: |
@@ -1310,7 +1336,7 @@ entries:
   summary: What a mute does while it is active.
   content: |
     - **Silence Notifications**: matching alerts still open and show, but nobody is notified.
-    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and covered monitors are not checked. Only alerts admins can create these.
+    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and covered monitors are not checked. Only alerts admins can create, change or delete these.
 - key: possibleValueSource:alerts_delivery_kind;slot:help
   summary: Why a message was sent.
   content: |

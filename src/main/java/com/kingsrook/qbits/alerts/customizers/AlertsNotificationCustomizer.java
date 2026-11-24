@@ -45,6 +45,7 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.statusmessages.BadInputStatusMessage;
 import com.kingsrook.qqq.backend.core.model.statusmessages.PermissionDeniedMessage;
@@ -62,6 +63,8 @@ import com.kingsrook.qqq.backend.core.utils.StringUtils;
  **   (the owner lock); the qbit inserts and deletes them.
  ** - Notification settings: the user id is the session's; SECURITY can't be
  **   muted in-app.
+ ** An update is judged with its stored row (StoredRows): on the row as the
+ ** save would leave it, and refused when it has no stored row.
  ** The system user (the qbit itself) is not restricted.
  *******************************************************************************/
 public class AlertsNotificationCustomizer implements TableCustomizerInterface
@@ -113,15 +116,17 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
             {
                record.setValue("sourceName", "admin");
             }
-            checkNotification(record);
+            checkNotification(record, null);
          }
          else if(AlertsNotificationPreference.TABLE_NAME.equals(tableName))
          {
-            if(!isAlertsAdmin() || record.getValue("userId") == null)
-            {
-               record.setValue("userId", userId);
-            }
-            checkPreference(record);
+            ////////////////////////////////////////////////////////////////////////
+            // the user is not set in a person's save: theirs is stamped; an     //
+            // admin creates one for someone else with the table's action        //
+            // (AlertsCreateForUser), which is the qbit's own write              //
+            ////////////////////////////////////////////////////////////////////////
+            AlertsSubscriptionCustomizer.stampUser(insertInput.getTable(), record, insertInput.getInputSource(), userId, isAlertsAdmin());
+            checkPreference(insertInput.getTable(), record, null);
          }
       }
       return (records);
@@ -139,7 +144,8 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
       {
          return (records);
       }
-      String tableName = updateInput.getTableName();
+      String     tableName  = updateInput.getTableName();
+      StoredRows storedRows = StoredRows.of(updateInput.getTable(), oldRecordList);
       for(QRecord record : records)
       {
          if(AlertsNotification.TABLE_NAME.equals(tableName))
@@ -148,7 +154,11 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
             {
                record.removeValue(field);
             }
-            checkNotification(record);
+            QRecord stored = storedRows.pair(record);
+            if(stored != null)
+            {
+               checkNotification(record, stored);
+            }
          }
          else if(AlertsNotificationRecipient.TABLE_NAME.equals(tableName))
          {
@@ -162,12 +172,21 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
          }
          else if(AlertsNotificationPreference.TABLE_NAME.equals(tableName))
          {
+            ////////////////////////////////////////////////////////////////////////
+            // with the stored row: its user is not changed in a save, and its   //
+            // category decides what may be muted                                //
+            ////////////////////////////////////////////////////////////////////////
+            QRecord stored = storedRows.pair(record);
+            if(stored == null)
+            {
+               continue;
+            }
+            if(AlertsSubscriptionCustomizer.changesUser(updateInput.getInputSource(), record, stored))
+            {
+               record.addError(new BadInputStatusMessage(AlertsSubscriptionCustomizer.USER_NOT_CHANGED_MESSAGE));
+            }
             record.removeValue("userId");
-            QRecord merged = new QRecord(record);
-            oldRecordList.flatMap(old -> old.stream().filter(o -> o.getValue("id") != null && o.getValue("id").equals(record.getValue("id"))).findFirst())
-               .ifPresent(old -> old.getValues().forEach((field, value) -> merged.getValues().putIfAbsent(field, value)));
-            checkPreference(merged);
-            merged.getErrors().forEach(record::addError);
+            checkPreference(updateInput.getTable(), record, stored);
          }
       }
       return (records);
@@ -202,17 +221,20 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
 
 
    /*******************************************************************************
-    ** A notification's link and audience (the fields present on the record).
+    ** A notification's link (when the save sends one) and its audience: a
+    ** create that names one, or an update that sends its kind or its members,
+    ** judged on the notification as the save would leave it (stored is null
+    ** for a create).
     *******************************************************************************/
-   static void checkNotification(QRecord record)
+   static void checkNotification(QRecord record, QRecord stored)
    {
       if(record.getValues().containsKey("linkUrl") && StringUtils.hasContent(record.getValueString("linkUrl")) && NotificationService.safeLink(record.getValueString("linkUrl")) == null)
       {
          record.addError(new BadInputStatusMessage("The link must be an app path (starting with /) or an https URL."));
       }
-      if(record.getValues().containsKey("audienceType"))
+      if(record.getValues().containsKey("audienceType") || (stored != null && record.getValues().containsKey("audienceValue")))
       {
-         NotificationAudience audience = NotificationService.audienceOf(record);
+         NotificationAudience audience = NotificationService.audienceOf(stored == null ? record : StoredRows.asSaved(stored, record));
          if(audience == null)
          {
             record.addError(new BadInputStatusMessage("Choose who the notification is for."));
@@ -232,11 +254,17 @@ public class AlertsNotificationCustomizer implements TableCustomizerInterface
 
 
    /*******************************************************************************
-    ** SECURITY notices can't be muted in-app.
+    ** SECURITY notices can't be muted in-app. Judged on the row as the save
+    ** would leave it (stored is null for a create): its category one of the
+    ** declared ones exactly, and the mute read as the yes/no it is stored as,
+    ** which is written back to the record.
     *******************************************************************************/
-   static void checkPreference(QRecord record)
+   static void checkPreference(QTableMetaData table, QRecord record, QRecord stored)
    {
-      if(NotificationCategory.SECURITY.name().equals(record.getValueString("category")) && (Boolean.TRUE.equals(record.getValueBoolean("inAppMuted")) || record.getValue("inAppMinSeverity") != null))
+      StoredRows.requireDeclaredValue(record, table, "category", NotificationCategory.values());
+      StoredRows.judgedBoolean(record, "inAppMuted");
+      QRecord saved = stored == null ? record : StoredRows.asSaved(stored, record);
+      if(NotificationCategory.SECURITY.name().equals(saved.getValueString("category")) && (Boolean.TRUE.equals(saved.getValueBoolean("inAppMuted")) || saved.getValue("inAppMinSeverity") != null))
       {
          record.addError(new PermissionDeniedMessage("Security notices can't be muted in-app; you can still choose how they are emailed."));
       }
