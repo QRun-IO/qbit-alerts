@@ -392,7 +392,7 @@ entries:
     - **{{label:alerts_subscription.teamId}}:** every member of a team (admins only).
     - **{{label:alerts_subscription.channelId}}:** a shared channel such as an email list or webhook (admins only).
 
-    Choose a team or channel in the matching field below.
+    Choose a team or channel in the matching field below. A subscription stays the kind it was created as: to change between a person and a team or channel, delete it and create another.
 - key: table:alerts_subscription;field:channelId
   summary: The channel to notify; required when the subscriber type is Channel.
 - key: table:alerts_subscription;field:minSeverity
@@ -655,7 +655,7 @@ entries:
 
     **What it does:**
     - **Silence Notifications:** alerts still open and update, but no notifications go out. Any user who can add mutes may create one.
-    - **Suppress Alerts:** a maintenance window. Matching alerts are not raised at all and monitors skip their checks. Only Alerts admins can create one.
+    - **Suppress Alerts:** a maintenance window. Matching alerts are not raised at all and monitors skip their checks. Only Alerts admins can create, change or delete one.
 
     A mute applies between its start and end times, and only while it is turned on. It covers all alerts, or one group, alert type, monitor, table, record or attribute. The **Mute** action on alerts, types, groups and monitors creates one quickly, asking for a reason and a number of minutes (60 by default).
 
@@ -688,7 +688,7 @@ entries:
   summary: Whether the mute only silences notifications or stops matching alerts being raised at all.
   content: |
     - **Silence Notifications**: alerts still open and show in the list, but nobody is notified.
-    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and monitors it covers are not checked. Only alerts admins can create these.
+    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and monitors it covers are not checked. Only alerts admins can create, change or delete these.
 - key: table:alerts_mute;field:enabled
   summary: Turn the mute off without deleting it. It only applies while enabled and inside its time window.
 - key: table:alerts_mute;field:createdByUserId
@@ -1336,7 +1336,7 @@ entries:
   summary: What a mute does while it is active.
   content: |
     - **Silence Notifications**: matching alerts still open and show, but nobody is notified.
-    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and covered monitors are not checked. Only alerts admins can create these.
+    - **Suppress Alerts**: a maintenance window. Matching alerts are suppressed and covered monitors are not checked. Only alerts admins can create, change or delete these.
 - key: possibleValueSource:alerts_delivery_kind;slot:help
   summary: Why a message was sent.
   content: |

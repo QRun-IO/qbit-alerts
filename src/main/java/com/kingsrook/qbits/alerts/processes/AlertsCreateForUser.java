@@ -28,6 +28,7 @@ import com.kingsrook.qbits.alerts.model.AlertsNotificationPreference;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues;
 import com.kingsrook.qbits.alerts.model.AlertsSubscription;
 import com.kingsrook.qbits.alerts.model.AlertsUserPreference;
+import com.kingsrook.qqq.backend.core.actions.permissions.fieldaccess.FieldAccessHelper;
 import com.kingsrook.qqq.backend.core.actions.processes.BackendStep;
 import com.kingsrook.qqq.backend.core.actions.tables.InsertAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
@@ -60,8 +61,9 @@ import com.kingsrook.qqq.backend.core.utils.ValueUtils;
  ** for someone else is therefore an action, not a create form with a user
  ** field: the admin names the user and fills in the row's own fields, and
  ** the step writes the row as the qbit's own write (the system input source,
- ** after checking the admin permission) in the admin's session, so the table
- ** rules, the record locks and the audit apply and name the admin.
+ ** after checking the admin permission and that the admin may write each
+ ** field filled in) in the admin's session, so the table rules, the record
+ ** locks and the audit apply and name the admin.
  *******************************************************************************/
 public final class AlertsCreateForUser
 {
@@ -184,7 +186,7 @@ public final class AlertsCreateForUser
             throw (new QUserFacingException("Enter the id of the user this is for."));
          }
 
-         QRecord record = new QRecord().withValue("userId", userId.trim());
+         QRecord record = new QRecord();
          for(QFieldMetaData field : ((QFrontendStepMetaData) process.getFrontendStep(STEP_INPUT)).getFormFields())
          {
             Serializable value = input.getValue(field.getName());
@@ -201,6 +203,20 @@ public final class AlertsCreateForUser
                throw (new QUserFacingException("That is not a value " + field.getLabel() + " can take."));
             }
          }
+
+         //////////////////////////////////////////////////////////////////////////
+         // QQQ holds a person's save to the field access policies and not the   //
+         // qbit's own write, which the one below is: so hold the admin to them  //
+         // here, for the fields the admin filled in                             //
+         //////////////////////////////////////////////////////////////////////////
+         FieldAccessHelper.assertWritesAllowed(QContext.getQInstance().getTable(tableName), List.of(record));
+
+         //////////////////////////////////////////////////////////////////////////
+         // the user as given, less the space around it: an id is one user's     //
+         // exactly, as the session carries it, so nothing else is changed. The  //
+         // table refuses one it cannot hold whole                               //
+         //////////////////////////////////////////////////////////////////////////
+         record.setValue("userId", userId.trim());
          if(AlertsSubscription.TABLE_NAME.equals(tableName))
          {
             record.setValue("subscriberType", AlertsPossibleValues.SubscriberType.USER.name());

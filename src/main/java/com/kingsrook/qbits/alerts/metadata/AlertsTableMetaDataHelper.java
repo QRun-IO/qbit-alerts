@@ -382,7 +382,11 @@ public final class AlertsTableMetaDataHelper
       table.getField("effect").setDefaultValue(AlertsPossibleValues.MuteEffect.SILENCE_NOTIFICATIONS.name());
       table.getField("enabled").setDefaultValue(true);
       table.getField("scopeType").setDefaultValue(AlertsPossibleValues.ScopeType.ALL.name());
-      return (customize(table, AlertsSubscriptionCustomizer.class));
+
+      ///////////////////////////////////////////////////////////////////////
+      // a maintenance window is an admin's to make, to change and to end //
+      ///////////////////////////////////////////////////////////////////////
+      return (customize(table, AlertsSubscriptionCustomizer.class).withCustomizer(TableCustomizers.PRE_DELETE_RECORD, new QCodeReference(AlertsSubscriptionCustomizer.class)));
    }
 
 
