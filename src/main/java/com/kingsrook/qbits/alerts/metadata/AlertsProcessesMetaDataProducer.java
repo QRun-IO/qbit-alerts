@@ -19,16 +19,22 @@ package com.kingsrook.qbits.alerts.metadata;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import com.kingsrook.qbits.alerts.AlertsPermissionChecker;
 import com.kingsrook.qbits.alerts.AlertsQBitConfig;
+import com.kingsrook.qbits.alerts.model.AlertsSubscription;
+import com.kingsrook.qbits.alerts.model.AlertsUserPreference;
 import com.kingsrook.qbits.alerts.processes.AlertsAction;
 import com.kingsrook.qbits.alerts.processes.AlertsActionSteps;
+import com.kingsrook.qbits.alerts.processes.AlertsCreateForUser;
 import com.kingsrook.qbits.alerts.processes.AlertsScheduledSteps;
 import com.kingsrook.qqq.backend.core.actions.processes.BackendStep;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.MetaDataProducerMultiOutput;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QBackendStepMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QComponentType;
@@ -37,6 +43,7 @@ import com.kingsrook.qqq.backend.core.model.metadata.processes.QFrontendStepMeta
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitComponentMetaDataProducer;
 import com.kingsrook.qqq.backend.core.model.metadata.scheduleing.QScheduleMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.ExtractViaQueryStep;
 import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwithfrontend.StreamedETLWithFrontendProcess;
 
@@ -50,7 +57,9 @@ import com.kingsrook.qqq.backend.core.processes.implementations.etl.streamedwith
  **   snooze / quiet-period / flapping upkeep), alertsDeliverNotifications,
  **   alertsEscalateAndRemind and alertsSendDigests.
  **   They exist without a scheduler and run on one only when the config names
- **   it.
+ **   it;
+ ** - three table actions for Alerts admins (AlertsCreateForUser): create a
+ **   subscription, alert settings or notification settings for another user.
  *******************************************************************************/
 public class AlertsProcessesMetaDataProducer extends QBitComponentMetaDataProducer<MetaDataProducerMultiOutput, AlertsQBitConfig>
 {
@@ -70,6 +79,10 @@ public class AlertsProcessesMetaDataProducer extends QBitComponentMetaDataProduc
       AlertsQBitConfig            config = getQBitConfig();
       MetaDataProducerMultiOutput output = new MetaDataProducerMultiOutput();
       for(QProcessMetaData process : buildProcesses(config))
+      {
+         output.add(process);
+      }
+      for(QProcessMetaData process : buildCreateForUserProcesses(config))
       {
          output.add(process);
       }
@@ -129,6 +142,46 @@ public class AlertsProcessesMetaDataProducer extends QBitComponentMetaDataProduc
             .withFormFields(action.inputFields()));
       }
       return (process);
+   }
+
+
+
+   /*******************************************************************************
+    ** The table actions with which an Alerts admin creates a personal row (a
+    ** subscription, alert settings, notification settings) for another user:
+    ** a form with the user and the table's own editable fields, the backend
+    ** step, a result line. They take no selected records.
+    *******************************************************************************/
+   public static List<QProcessMetaData> buildCreateForUserProcesses(AlertsQBitConfig config) throws QException
+   {
+      List<QProcessMetaData> processes = new ArrayList<>();
+      for(Map.Entry<String, String> entry : AlertsCreateForUser.tablesByProcess().entrySet())
+      {
+         QTableMetaData table = switch(entry.getValue())
+         {
+            case AlertsSubscription.TABLE_NAME -> AlertsTableMetaDataHelper.buildSubscriptionTable(config);
+            case AlertsUserPreference.TABLE_NAME -> AlertsTableMetaDataHelper.buildUserPreferenceTable(config);
+            default -> AlertsTableMetaDataHelper.buildNotificationPreferenceTable(config);
+         };
+         String label = AlertsCreateForUser.label(entry.getKey());
+         processes.add(new QProcessMetaData()
+            .withName(entry.getKey())
+            .withLabel(label)
+            .withIcon(new QIcon("person_add"))
+            .withTableName(entry.getValue())
+            .withPermissionRules(AlertsPermissionChecker.rules(AlertsQBitConfig.PERMISSION_ADMIN))
+            .withStep(new QFrontendStepMetaData()
+               .withName(AlertsCreateForUser.STEP_INPUT)
+               .withLabel(label)
+               .withComponent(new QFrontendComponentMetaData().withType(QComponentType.EDIT_FORM))
+               .withFormFields(AlertsCreateForUser.formFields(table)))
+            .withStep(new QBackendStepMetaData().withName("execute").withCode(new QCodeReference(AlertsCreateForUser.Create.class)))
+            .withStep(new QFrontendStepMetaData()
+               .withName("result")
+               .withComponent(new QFrontendComponentMetaData().withType(QComponentType.VIEW_FORM))
+               .withViewField(new QFieldMetaData(AlertsCreateForUser.RESULT_MESSAGE, QFieldType.STRING).withLabel("Result"))));
+      }
+      return (processes);
    }
 
 

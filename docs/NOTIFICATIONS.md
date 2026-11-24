@@ -144,7 +144,9 @@ level audits retaining the signed-in user and client channel. It exposes:
 Subscription keys are persisted row IDs. Invalid zones, foreign/team subscription keys and SECURITY
 in-app changes return 400; a section hidden by permission or configuration returns 404.
 The section has no user parameter and cannot change ownership. Administrators retain the standard
-table screens for administering other users' settings.
+table screens for administering other users' settings: they edit and delete other users' rows there, and
+create a row for another user with the table's action (Subscribe a user, Create for a user). The user of
+a row is not an editable field: no save sets or changes it.
 
 In-app severity filters apply when recipients are materialized, just like category muting; existing
 inbox items remain. SECURITY always reaches its in-app recipients. While `pausedUntil` is in the future,

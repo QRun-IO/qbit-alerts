@@ -171,6 +171,12 @@ class NotificationPreferencesTest extends BaseAlertsTest
          assertThatThrownBy(() -> action.patchSection("notifications", Map.of("lists", Map.of("categories", List.of(row("SECURITY", Map.of(field, field.equals("inApp") ? false : "ERROR")))))))
             .isInstanceOf(QBadRequestException.class).hasMessageContaining("Security notices can't be muted.");
       }
+      for(String key : List.of("security", " SECURITY", "Security", "NO_SUCH_CATEGORY"))
+      {
+         assertThatThrownBy(() -> action.patchSection("notifications", Map.of("lists", Map.of("categories", List.of(row(key, Map.of("inApp", false)))))))
+            .as("a category is one of the declared ones, exactly: " + key).isInstanceOf(Exception.class);
+      }
+      assertThat(all(AlertsNotificationPreference.TABLE_NAME)).as("nothing is stored for a category that is not one").isEmpty();
       assertThatThrownBy(() -> action.patchSection("notifications", Map.of("values", Map.of("timeZone", "Not/AZone")))).isInstanceOf(QBadRequestException.class);
       assertThatThrownBy(() -> action.patchSection("notifications", Map.of("values", Map.of("digestHour", 24)))).isInstanceOf(QBadRequestException.class);
       assertThatThrownBy(() -> action.patchSection("notifications", Map.of("userId", "viewer-2"))).isInstanceOf(QBadRequestException.class);
