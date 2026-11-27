@@ -67,19 +67,19 @@ public class AlertsHomeWidgetsMetaDataProducer extends QBitComponentMetaDataProd
    @Override
    public MetaDataProducerMultiOutput produce(QInstance qInstance) throws QException
    {
-      String html  = WidgetType.HTML.getType();
+      String stats = WidgetType.MULTI_STATISTICS.getType();
       String table = WidgetType.TABLE.getType();
 
       MetaDataProducerMultiOutput output = new MetaDataProducerMultiOutput();
-      output.add(widget(SETUP, "Setup", html, AlertsHome.KIND_SETUP, AlertsQBitConfig.PERMISSION_ADMIN));
-      output.add(widget(SEVERITY, "Open Alerts", html, AlertsHome.KIND_SEVERITY, AlertsQBitConfig.PERMISSION_VIEW));
+      output.add(widget(SETUP, "Setup", table, AlertsHome.KIND_SETUP, AlertsQBitConfig.PERMISSION_ADMIN));
+      output.add(widget(SEVERITY, "Open Alerts", stats, AlertsHome.KIND_SEVERITY, AlertsQBitConfig.PERMISSION_VIEW));
       output.add(widget(MINE, "My Alerts", table, AlertsHome.KIND_MINE, AlertsQBitConfig.PERMISSION_VIEW));
       output.add(widget(ACTION, "Needs Action", table, AlertsHome.KIND_ACTION, AlertsQBitConfig.PERMISSION_VIEW));
       output.add(widget(BY_GROUP, "By Group", table, AlertsHome.KIND_BY_GROUP, AlertsQBitConfig.PERMISSION_VIEW));
       output.add(widget(TREND, "Opened and Resolved, 30 Days", WidgetType.LINE_CHART.getType(), AlertsHome.KIND_TREND, AlertsQBitConfig.PERMISSION_VIEW));
       output.add(widget(NOISY, "Noisiest Alert Types, 7 Days", table, AlertsHome.KIND_NOISY, AlertsQBitConfig.PERMISSION_VIEW));
-      output.add(widget(DELIVERY, "Delivery Health", html, AlertsHome.KIND_DELIVERY, AlertsQBitConfig.PERMISSION_ADMIN));
-      output.add(widget(NOTICES, "Notifications", html, AlertsHome.KIND_NOTIFICATIONS, AlertsQBitConfig.PERMISSION_NOTIFICATION_ADMIN));
+      output.add(widget(DELIVERY, "Delivery Health", table, AlertsHome.KIND_DELIVERY, AlertsQBitConfig.PERMISSION_ADMIN));
+      output.add(widget(NOTICES, "Notifications", stats, AlertsHome.KIND_NOTIFICATIONS, AlertsQBitConfig.PERMISSION_NOTIFICATION_ADMIN));
       output.add(widget(RESOLVED, "Recently Resolved", table, AlertsHome.KIND_RESOLVED, AlertsQBitConfig.PERMISSION_VIEW));
       return (output);
    }

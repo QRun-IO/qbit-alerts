@@ -72,7 +72,23 @@ class HomeAndApiTest extends BaseAlertsTest
 
 
    /*******************************************************************************
-    **
+    ** The text of a multi-statistics widget: group headers, subheaders and statistics.
+    *******************************************************************************/
+   private static String statisticsText(QWidgetData data)
+   {
+      StringBuilder text = new StringBuilder();
+      for(var group : ((com.kingsrook.qqq.backend.core.model.dashboard.widgets.MultiStatisticsData) data).getStatisticsGroupData())
+      {
+         text.append(group.getHeader()).append(" ").append(group.getSubheader()).append(" ");
+         group.getStatisticList().forEach(statistic -> text.append(statistic.getLabel()).append(" ").append(statistic.getValue()).append(" "));
+      }
+      return (text.toString());
+   }
+
+
+
+   /*******************************************************************************
+    ** Render a widget.
     *******************************************************************************/
    private QWidgetData render(String widgetName) throws Exception
    {
@@ -92,14 +108,19 @@ class HomeAndApiTest extends BaseAlertsTest
       {
          QWidgetData data = render(name);
          assertThat(data).as(name).isNotNull();
-         if(data instanceof TableData table)
+         assertThat(data).as(name + " is never raw HTML").isNotInstanceOf(RawHTML.class);
+         if(data instanceof TableData table && !AlertsHomeWidgetsMetaDataProducer.SETUP.equals(name))
          {
             assertThat(table.getRows()).as(name).isEmpty();
             assertThat(table.getNoRowsFoundHTML()).as(name).isNotBlank();
          }
       }
-      assertThat(((RawHTML) render(AlertsHomeWidgetsMetaDataProducer.SEVERITY)).getHtml()).contains("No open alerts").contains("No scheduler is configured");
-      assertThat(((RawHTML) render(AlertsHomeWidgetsMetaDataProducer.DELIVERY)).getHtml()).contains("delivered normally");
+      assertThat(statisticsText(render(AlertsHomeWidgetsMetaDataProducer.SEVERITY))).contains("No open alerts").contains("No scheduler is configured");
+      assertThat(((TableData) render(AlertsHomeWidgetsMetaDataProducer.DELIVERY)).getNoRowsFoundHTML()).contains("delivered normally");
+      ChartData trend = (ChartData) render(AlertsHomeWidgetsMetaDataProducer.TREND);
+      assertThat(trend.getChartData().getLabels()).as("no flat zero line when nothing happened").isEmpty();
+      assertThat(trend.getChartData().getDatasets()).isEmpty();
+      assertThat(trend.getSublabel()).contains("No alerts opened or resolved");
    }
 
 
@@ -123,7 +144,7 @@ class HomeAndApiTest extends BaseAlertsTest
       QRecord email = runtime.asSystem(() -> AlertsDb.first(AlertsChannel.TABLE_NAME, AlertsDb.eq("name", "email")));
       runtime.asSystem(() -> AlertsDb.update(AlertsChannel.TABLE_NAME, new QRecord().withValue("id", email.getValue("id")).withValue("healthStatus", "PROBATION").withValue("lastError", "smtp down")));
 
-      String tiles = ((RawHTML) render(AlertsHomeWidgetsMetaDataProducer.SEVERITY)).getHtml();
+      String tiles = statisticsText(render(AlertsHomeWidgetsMetaDataProducer.SEVERITY));
       assertThat(tiles).contains("Critical").contains("3 open alerts you can see");
 
       TableData action = (TableData) render(AlertsHomeWidgetsMetaDataProducer.ACTION);
@@ -154,7 +175,7 @@ class HomeAndApiTest extends BaseAlertsTest
       // an outsider can't read the widget table: one alert only   //
       //////////////////////////////////////////////////////////////
       loginAs(OUTSIDER);
-      assertThat(((RawHTML) render(AlertsHomeWidgetsMetaDataProducer.SEVERITY)).getHtml()).contains("1 open alert you can see");
+      assertThat(statisticsText(render(AlertsHomeWidgetsMetaDataProducer.SEVERITY))).contains("1 open alert you can see");
 
       loginAs(ADMIN);
       List<AlertSummaryLoader.GroupSummary> summaries = AlertSummaryLoader.summarize(AlertSeverity.ERROR);
@@ -162,7 +183,7 @@ class HomeAndApiTest extends BaseAlertsTest
       assertThat(summaries.get(0).line()).isEqualTo("Widgets · 1 critical, 1 error");
       assertThat(AlertSummaryLoader.needsAttentionHtml()).contains("All alerts").contains("Widgets");
       assertThat(AlertSummaryLoader.summarize(null)).hasSize(2);
-      assertThat(AlertsHome.load("nope", runtime)).isInstanceOf(RawHTML.class);
+      assertThat(((TableData) AlertsHome.load("nope", runtime)).getNoRowsFoundHTML()).contains("Unknown Alerts widget");
    }
 
 

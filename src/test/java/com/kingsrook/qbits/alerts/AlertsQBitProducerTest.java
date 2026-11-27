@@ -161,6 +161,12 @@ class AlertsQBitProducerTest extends BaseAlertsTest
       List<String> children = app.getChildren().stream().map(QAppChildMetaData::getName).toList();
       assertThat(children).containsExactlyElementsOf(AlertsAppMetaDataProducer.MAIN_TABLES);
       assertThat(children).doesNotContain("alerts_event", "alerts_record_ref", "alerts_inbox_item", "alerts_team_member", "alerts_heartbeat");
+      assertThat(children).as("per-user preferences live in the core Preferences section, the delivery log is a child list")
+         .doesNotContain("alerts_user_preference", "alerts_notification_preference", "alerts_delivery");
+      assertThat(app.getSections()).extracting(section -> section.getLabel()).containsExactly("Alerts", "Settings");
+      assertThat(app.getSections().get(0).getTables()).containsExactlyElementsOf(AlertsAppMetaDataProducer.PRIMARY_TABLES)
+         .containsExactly("alerts_alert", "alerts_notification", "alerts_monitor", "alerts_subscription");
+      assertThat(app.getSections().get(1).getTables()).containsExactlyElementsOf(AlertsAppMetaDataProducer.SETTINGS_TABLES);
       for(QAppChildMetaData child : app.getChildren())
       {
          assertThat(qInstance.getProcess(child.getName())).as("no process in the nav").isNull();
