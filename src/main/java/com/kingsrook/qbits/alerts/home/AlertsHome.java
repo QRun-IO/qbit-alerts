@@ -63,8 +63,8 @@ import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterOrderBy;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.dashboard.widgets.ChartData;
+import com.kingsrook.qqq.backend.core.model.dashboard.widgets.MultiStatisticsData;
 import com.kingsrook.qqq.backend.core.model.dashboard.widgets.QWidgetData;
-import com.kingsrook.qqq.backend.core.model.dashboard.widgets.RawHTML;
 import com.kingsrook.qqq.backend.core.model.dashboard.widgets.TableData;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
@@ -117,7 +117,7 @@ public final class AlertsHome
    {
       if(!canRead(AlertsAlert.TABLE_NAME))
       {
-         return (new RawHTML(null, HomeHtml.emptyState("You don't have permission to read alerts.")));
+         return (empty(kind, "You don't have permission to read alerts."));
       }
       Instant now = runtime.now();
       return switch(kind == null ? "" : kind)
@@ -132,7 +132,29 @@ public final class AlertsHome
          case KIND_DELIVERY -> delivery(now);
          case KIND_NOTIFICATIONS -> notifications(now);
          case KIND_RESOLVED -> resolved(now);
-         default -> new RawHTML(null, HomeHtml.emptyState("Unknown Alerts widget."));
+         default -> empty(kind, "Unknown Alerts widget.");
+      };
+   }
+
+
+
+   /*******************************************************************************
+    ** An empty state in the data type of the widget kind, so a widget never
+    ** answers with a type other than the one it is declared as.
+    *******************************************************************************/
+   static QWidgetData empty(String kind, String message)
+   {
+      return switch(kind == null ? "" : kind)
+      {
+         case KIND_SEVERITY, KIND_NOTIFICATIONS -> new MultiStatisticsData().withStatisticsGroupData(List.of(
+            new MultiStatisticsData.StatisticsGroupData().withHeader(message).withStatisticList(List.of())));
+         case KIND_TREND ->
+         {
+            ChartData chart = new ChartData().withChartData(new ChartData.Data().withLabels(new ArrayList<>()).withDatasets(new ArrayList<>()));
+            chart.setSublabel(message);
+            yield chart;
+         }
+         default -> table(List.of(), List.of(), message);
       };
    }
 
@@ -146,22 +168,27 @@ public final class AlertsHome
    {
       List<AlertsSetupStatus.Item> items = AlertsSetupStatus.load(runtime, now);
       long                         todo  = items.stream().filter(item -> item.state() == AlertsSetupStatus.State.TODO).count();
-      StringBuilder                html  = new StringBuilder(HomeHtml.note(todo == 0 ? "Everything Alerts needs is set up." : HomeHtml.plural(todo, "item") + (todo == 1 ? " needs" : " need") + " attention."));
+      List<Map<String, Object>>    rows  = new ArrayList<>();
       for(AlertsSetupStatus.Item item : items)
       {
-         String badge = switch(item.state())
+         String status = switch(item.state())
          {
-            case OK -> HomeHtml.badge("Set up", HomeHtml.OK_COLOR);
-            case TODO -> HomeHtml.badge("Needs setup", HomeHtml.BAD_COLOR);
-            case DEFAULT -> HomeHtml.badge("Using defaults", HomeHtml.WARN_COLOR);
-            case OPTIONAL -> HomeHtml.badge("Optional", HomeHtml.OFF_COLOR);
+            case OK -> "Set up";
+            case TODO -> "Needs setup";
+            case DEFAULT -> "Using defaults";
+            case OPTIONAL -> "Optional";
          };
-         String label = item.tableName() == null ? HomeHtml.escape(item.label()) : HomeHtml.link("/app/" + item.tableName(), item.label());
-         html.append("<div style=\"padding:8px 0;border-top:1px solid rgba(127,127,127,.2)\">")
-            .append(HomeHtml.card("<strong>" + label + "</strong> " + badge, HomeHtml.escape(item.detail()), item.nextStep() == null ? null : "Next: " + HomeHtml.escape(item.nextStep())))
-            .append("</div>");
+         Map<String, Object> row = new HashMap<>();
+         row.put("item", item.tableName() == null ? HomeHtml.escape(item.label()) : HomeHtml.link("/app/" + item.tableName(), item.label()));
+         row.put("status", status);
+         row.put("detail", HomeHtml.escape(item.detail()));
+         row.put("next", item.nextStep() == null ? "" : HomeHtml.escape(item.nextStep()));
+         rows.add(row);
       }
-      return (new RawHTML(null, html.toString()));
+      TableData table = table(List.of(column("Item", "item"), column("Status", "status"), column("Details", "detail"), column("Next step", "next")), rows,
+         "Nothing to set up.");
+      table.setLabel(todo == 0 ? "Everything Alerts needs is set up." : HomeHtml.plural(todo, "item") + (todo == 1 ? " needs" : " need") + " attention.");
+      return (table);
    }
 
 
@@ -172,16 +199,18 @@ public final class AlertsHome
     *******************************************************************************/
    static QWidgetData severity(AlertsRuntime runtime, Instant now) throws QException
    {
-      List<QRecord>       open  = openAlerts();
-      List<HomeHtml.Tile> tiles = new ArrayList<>();
+      List<QRecord> open = openAlerts();
+      List<MultiStatisticsData.StatisticsGroupData> groups = new ArrayList<>();
       for(AlertSeverity severity : List.of(AlertSeverity.CRITICAL, AlertSeverity.ERROR, AlertSeverity.WARNING, AlertSeverity.INFO))
       {
          List<QRecord> these   = open.stream().filter(alert -> severity.name().equals(alert.getValueString("severity"))).toList();
          long          unacked = these.stream().filter(alert -> Status.OPEN.name().equals(alert.getValueString("status"))).count();
          Instant       oldest  = these.stream().map(alert -> alert.getValueInstant("firstRaisedAt")).filter(java.util.Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
          String        note    = these.isEmpty() ? "none open" : unacked + " unacknowledged · oldest " + AlertMessageRenderer.age(oldest, now);
-         tiles.add(new HomeHtml.Tile(AlertsPossibleValues.label(severity.name()), HomeHtml.number(these.size()), note,
-            listUrl(new QQueryFilter().withCriteria("severity", QCriteriaOperator.EQUALS, severity.name()).withCriteria("status", QCriteriaOperator.IN, Status.openNames()))));
+         String url = listUrl(new QQueryFilter().withCriteria("severity", QCriteriaOperator.EQUALS, severity.name()).withCriteria("status", QCriteriaOperator.IN, Status.openNames()));
+         groups.add(new MultiStatisticsData.StatisticsGroupData().withIcon(severityIcon(severity)).withIconColor(severityColor(severity))
+            .withHeader(AlertsPossibleValues.label(severity.name())).withSubheader(note)
+            .withStatisticList(List.of(new MultiStatisticsData.StatisticsGroupData.Statistic("Open", these.size(), url))));
       }
 
       String scope = open.isEmpty() ? "No open alerts you can see." : HomeHtml.plural(open.size(), "open alert") + " you can see.";
@@ -189,7 +218,39 @@ public final class AlertsHome
       {
          scope += " No scheduler is configured, so monitors and email delivery only run when started by hand.";
       }
-      return (new RawHTML(null, HomeHtml.tiles(tiles) + HomeHtml.note(scope)));
+      groups.add(0, new MultiStatisticsData.StatisticsGroupData().withHeader("Open alerts").withSubheader(scope).withStatisticList(List.of()));
+      return (new MultiStatisticsData().withStatisticsGroupData(groups));
+   }
+
+
+
+   /*******************************************************************************
+    ** The icon of a severity tile.
+    *******************************************************************************/
+   private static String severityIcon(AlertSeverity severity)
+   {
+      return switch(severity)
+      {
+         case CRITICAL -> "error";
+         case ERROR -> "report";
+         case WARNING -> "warning";
+         default -> "info";
+      };
+   }
+
+
+
+   /*******************************************************************************
+    ** The icon color of a severity tile.
+    *******************************************************************************/
+   private static String severityColor(AlertSeverity severity)
+   {
+      return switch(severity)
+      {
+         case CRITICAL, ERROR -> "error";
+         case WARNING -> "warning";
+         default -> "info";
+      };
    }
 
 
@@ -203,7 +264,7 @@ public final class AlertsHome
       String   userId  = session == null || session.getUser() == null ? null : session.getUser().getIdReference();
       if(userId == null)
       {
-         return (new RawHTML(null, HomeHtml.emptyState("Your session has no user, so there are no personal alerts.")));
+         return (table(List.of(), List.of(), "Your session has no user, so there are no personal alerts."));
       }
 
       Map<Integer, QRecord> mine = new LinkedHashMap<>();
@@ -328,6 +389,14 @@ public final class AlertsHome
          }
       }
 
+      if(first == null)
+      {
+         ////////////////////////////////////////////////////////////////////////////
+         // nothing happened in the window: say so, instead of drawing a flat zero line //
+         ////////////////////////////////////////////////////////////////////////////
+         return (empty(KIND_TREND, "No alerts opened or resolved in the last " + TREND_DAYS + " days."));
+      }
+
       List<String> labels   = new ArrayList<>();
       List<Number> opened   = new ArrayList<>();
       List<Number> resolved = new ArrayList<>();
@@ -415,16 +484,17 @@ public final class AlertsHome
    {
       if(!canRead(AlertsNotification.TABLE_NAME))
       {
-         return (new RawHTML(null, HomeHtml.emptyState("Notifications are shown to notification authors.")));
+         return (empty(KIND_NOTIFICATIONS, "Notifications are shown to notification authors."));
       }
       QQueryFilter scheduled = AlertsDb.eq("status", NotificationService.STATUS_SCHEDULED);
       QQueryFilter drafts    = AlertsDb.eq("status", NotificationService.STATUS_DRAFT);
       QQueryFilter sent      = AlertsDb.eq("status", NotificationService.STATUS_SENT).withCriteria("category", QCriteriaOperator.NOT_EQUALS, "ALERT")
          .withCriteria("sentAt", QCriteriaOperator.GREATER_THAN_OR_EQUALS, now.minus(7, ChronoUnit.DAYS));
-      String line = HomeHtml.link(listUrl(AlertsNotification.TABLE_NAME, scheduled), HomeHtml.plural(AlertsDb.count(AlertsNotification.TABLE_NAME, scheduled), "scheduled notification"))
-         + " &middot; " + HomeHtml.link(listUrl(AlertsNotification.TABLE_NAME, sent), HomeHtml.number(AlertsDb.count(AlertsNotification.TABLE_NAME, sent)) + " sent this week")
-         + " &middot; " + HomeHtml.link(listUrl(AlertsNotification.TABLE_NAME, drafts), HomeHtml.plural(AlertsDb.count(AlertsNotification.TABLE_NAME, drafts), "draft"));
-      return (new RawHTML(null, "<p style=\"margin:0\">" + line + "</p>"));
+      return (new MultiStatisticsData().withStatisticsGroupData(List.of(new MultiStatisticsData.StatisticsGroupData().withIcon("campaign").withHeader("Notifications")
+         .withStatisticList(List.of(
+            new MultiStatisticsData.StatisticsGroupData.Statistic("Scheduled", AlertsDb.count(AlertsNotification.TABLE_NAME, scheduled), listUrl(AlertsNotification.TABLE_NAME, scheduled)),
+            new MultiStatisticsData.StatisticsGroupData.Statistic("Sent this week", AlertsDb.count(AlertsNotification.TABLE_NAME, sent), listUrl(AlertsNotification.TABLE_NAME, sent)),
+            new MultiStatisticsData.StatisticsGroupData.Statistic("Drafts", AlertsDb.count(AlertsNotification.TABLE_NAME, drafts), listUrl(AlertsNotification.TABLE_NAME, drafts)))))));
    }
 
 
@@ -437,7 +507,7 @@ public final class AlertsHome
    {
       if(!canRead(AlertsChannel.TABLE_NAME) || !canRead(AlertsDelivery.TABLE_NAME))
       {
-         return (new RawHTML(null, HomeHtml.emptyState("Delivery health is shown to alerts admins.")));
+         return (empty(KIND_DELIVERY, "Delivery health is shown to alerts admins."));
       }
       List<QRecord>             channels = AlertsDb.query(AlertsChannel.TABLE_NAME, new QQueryFilter().withOrderBy(new QFilterOrderBy("label")));
       Instant                   since    = now.minus(24, ChronoUnit.HOURS);
@@ -462,7 +532,7 @@ public final class AlertsHome
       }
       if(rows.isEmpty())
       {
-         return (new RawHTML(null, HomeHtml.emptyState(channels.isEmpty() ? "No channels yet." : "All " + HomeHtml.plural(channels.size(), "channel") + " delivered normally in the last 24 hours.")));
+         return (empty(KIND_DELIVERY, channels.isEmpty() ? "No channels yet." : "All " + HomeHtml.plural(channels.size(), "channel") + " delivered normally in the last 24 hours."));
       }
       return (table(List.of(column("Channel", "channel"), column("Health", "health"), column("Failed, 24 h", "failed"), column("Last Error", "error")), rows, ""));
    }

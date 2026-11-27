@@ -99,7 +99,9 @@ class AlertsSetupTest extends BaseAlertsTest
    void widgetRendersForAdmins() throws Exception
    {
       runtime.getTypeSync().syncIfNeeded();
-      String html = ((com.kingsrook.qqq.backend.core.model.dashboard.widgets.RawHTML) AlertsHome.load(AlertsHome.KIND_SETUP, runtime)).getHtml();
-      assertThat(html).contains("Needs setup").contains("href=\"/app/alerts_subscription\"").contains("Next: ").contains("attention");
+      com.kingsrook.qqq.backend.core.model.dashboard.widgets.TableData table = (com.kingsrook.qqq.backend.core.model.dashboard.widgets.TableData) AlertsHome.load(AlertsHome.KIND_SETUP, runtime);
+      String text = table.getLabel() + " " + table.getRows().stream().flatMap(row -> row.values().stream()).map(String::valueOf).collect(java.util.stream.Collectors.joining(" "));
+      assertThat(text).contains("Needs setup").contains("href=\"/app/alerts_subscription\"").contains("attention");
+      assertThat(table.getColumns()).extracting(column -> column.getHeader()).contains("Next step");
    }
 }
