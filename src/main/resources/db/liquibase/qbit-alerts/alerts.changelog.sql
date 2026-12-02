@@ -779,3 +779,9 @@ ALTER TABLE alerts_escalation_step ADD CONSTRAINT fk_alerts_escalation_step_chan
 -- changeset qbit-alerts:55
 -- comment: The upkeep that follows every monitor evaluation (every evaluateEverySeconds, AlertsEngine.maintenance) reads the flapping alerts. No index led with flapping, so that read scanned every alert ever raised, resolved ones included.
 CREATE INDEX IF NOT EXISTS ix_alerts_alert_flapping ON alerts_alert (flapping);
+
+-- changeset qbit-alerts:56
+-- comment: Per-type reopen window: a raise this many minutes after a resolve reopens the same alert. Empty uses the qbit's default for the type.
+-- preconditions onFail:MARK_RAN onError:HALT
+-- precondition-sql-check expectedResult:0 SELECT COUNT(*) FROM information_schema.columns WHERE LOWER(table_name) = 'alerts_type' AND LOWER(column_name) = 'reopen_window_minutes'
+ALTER TABLE alerts_type ADD COLUMN reopen_window_minutes INTEGER;

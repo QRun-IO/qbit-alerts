@@ -19,25 +19,24 @@ package com.kingsrook.qbits.alerts.metadata;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import com.kingsrook.qbits.alerts.AlertsPermissionChecker;
 import com.kingsrook.qbits.alerts.AlertsQBitConfig;
 import com.kingsrook.qbits.alerts.model.AlertsAlert;
 import com.kingsrook.qbits.alerts.model.AlertsChannel;
-import com.kingsrook.qbits.alerts.model.AlertsDelivery;
 import com.kingsrook.qbits.alerts.model.AlertsEscalationPolicy;
 import com.kingsrook.qbits.alerts.model.AlertsGroup;
 import com.kingsrook.qbits.alerts.model.AlertsMonitor;
 import com.kingsrook.qbits.alerts.model.AlertsMute;
 import com.kingsrook.qbits.alerts.model.AlertsNotification;
-import com.kingsrook.qbits.alerts.model.AlertsNotificationPreference;
 import com.kingsrook.qbits.alerts.model.AlertsSubscription;
 import com.kingsrook.qbits.alerts.model.AlertsTeam;
 import com.kingsrook.qbits.alerts.model.AlertsType;
-import com.kingsrook.qbits.alerts.model.AlertsUserPreference;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.MetaDataProducerMultiOutput;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppSection;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitComponentMetaDataProducer;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitProductionContext;
@@ -46,17 +45,27 @@ import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 
 /*******************************************************************************
  ** The top-level Alerts app (design section 6.1). Its home is the Alerts
- ** dashboard; its nav lists the main tables in the design's order. The
+ ** dashboard; its nav has two sections: the day-to-day tables (alerts,
+ ** notifications, monitors, subscriptions) and Settings (types, groups, teams,
+ ** channels, escalation policies, mutes and maintenance). The delivery log, the
  ** timeline, alert records, team members and notification recipients are not in the nav:
  ** they are child lists and relations on their parents, and stay standard
- ** tables reachable by URL and the API. Tables a user can't read are hidden
+ ** tables reachable by URL and the API. A person's own alert and notification
+ ** settings are not in the nav either: the notification preferences provider
+ ** puts them in the core Preferences section. Tables a user can't read are hidden
  ** by permission. No processes in the nav.
  *******************************************************************************/
 public class AlertsAppMetaDataProducer extends QBitComponentMetaDataProducer<QAppMetaData, AlertsQBitConfig>
 {
+   /** the day-to-day tables, in nav order. */
+   public static final List<String> PRIMARY_TABLES = List.of(AlertsAlert.TABLE_NAME, AlertsNotification.TABLE_NAME, AlertsMonitor.TABLE_NAME, AlertsSubscription.TABLE_NAME);
+
+   /** the tables of the Settings nav section, in nav order. */
+   public static final List<String> SETTINGS_TABLES = List.of(AlertsType.TABLE_NAME, AlertsGroup.TABLE_NAME, AlertsTeam.TABLE_NAME, AlertsChannel.TABLE_NAME,
+      AlertsEscalationPolicy.TABLE_NAME, AlertsMute.TABLE_NAME);
+
    /** the main tables, in nav order. */
-   public static final List<String> MAIN_TABLES = List.of(AlertsAlert.TABLE_NAME, AlertsNotification.TABLE_NAME, AlertsMonitor.TABLE_NAME, AlertsType.TABLE_NAME, AlertsGroup.TABLE_NAME,
-      AlertsSubscription.TABLE_NAME, AlertsUserPreference.TABLE_NAME, AlertsNotificationPreference.TABLE_NAME, AlertsTeam.TABLE_NAME, AlertsChannel.TABLE_NAME, AlertsEscalationPolicy.TABLE_NAME, AlertsMute.TABLE_NAME, AlertsDelivery.TABLE_NAME);
+   public static final List<String> MAIN_TABLES = Stream.concat(PRIMARY_TABLES.stream(), SETTINGS_TABLES.stream()).toList();
 
 
 
@@ -71,7 +80,9 @@ public class AlertsAppMetaDataProducer extends QBitComponentMetaDataProducer<QAp
          .withLabel("Alerts")
          .withIcon(new QIcon("notifications_active"))
          .withPermissionRules(AlertsPermissionChecker.rules(AlertsQBitConfig.PERMISSION_VIEW))
-         .withWidgets(new ArrayList<>(AlertsHomeWidgetsMetaDataProducer.homeWidgetNames()));
+         .withWidgets(new ArrayList<>(AlertsHomeWidgetsMetaDataProducer.homeWidgetNames()))
+         .withSection(new QAppSection().withName("alerts").withLabel("Alerts").withIcon(new QIcon("notifications_active")).withTables(new ArrayList<>(PRIMARY_TABLES)))
+         .withSection(new QAppSection().withName("settings").withLabel("Settings").withIcon(new QIcon("tune")).withTables(new ArrayList<>(SETTINGS_TABLES)));
 
       MetaDataProducerMultiOutput produced = QBitProductionContext.peekMetaDataProducerMultiOutput();
       if(produced != null)
