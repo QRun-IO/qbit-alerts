@@ -105,16 +105,16 @@ a warning. Both paths use the same bearer-token check. Strict hosts use the cano
 ## Requirements
 
 - Java 21.
-- QQQ `4.1.0-RC.7` (released on Maven Central).
+- QQQ `4.3.0-RC.1` for the local Alerts `0.3.0-RC.5` candidate.
 - An RDBMS backend.
 - A scheduler, for monitors and email delivery.
 - For email, either [qbit-email](https://github.com/QRun-IO/qbit-email) produced in the same instance, or a messaging provider.
 - `qqq-middleware-javalin`, for the `/qqq/v1/alerts` routes (optional).
 
-The build uses `qbit-build-parent:2.1.0` with architecture guardrails and strict UI API route
-tests enabled. Run `./mvnw -B verify` (`.\mvnw.cmd -B verify` on Windows), without a snapshot
-override. The default-active `qqq-snapshot` profile retains its historical name but selects
-the released RC.7 BOM ahead of the parent's QQQ 4.0 BOM.
+The shared parent `qbit-build-parent:3.0.0-RC.1` selects the Core BOM and enforces
+architecture and UI API route checks. Make the candidate artifacts, including
+`qbit-email:0.2.0-RC.5`, available to Maven before running `./mvnw -B verify`
+(`.\mvnw.cmd -B verify` on Windows). The Gitea workflow verifies without publishing.
 
 ## Install
 
@@ -310,3 +310,12 @@ Always use the Maven wrapper (Maven 3.9.11); Maven 3.10 cannot read the parent P
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Build, install and use the QQQ 4.3 candidate
+
+Use Java 21. Make sure Maven can resolve QQQ 4.3.0-RC.1, qbit-build-parent 3.0.0-RC.1 and any required sibling QBits.
+Run `bash ./mvnw -B install` from the repository root to test and install the candidate locally.
+Add `com.kingsrook.qbits:qbit-alerts:0.3.0-RC.5` to a test application. The entry point is `com.kingsrook.qbits.alerts.AlertsQBitProducer`.
+
+The release target is the Product tier of KofTwentyTwo standards 1.2.1. Certification is pending.
+See [contribution guidelines](CONTRIBUTING.md) and [security reporting and support](SECURITY.md).

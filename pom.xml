@@ -18,13 +18,11 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
 
    <properties>
-      <qqq.version>4.1.0-RC.40</qqq.version> <!-- feeds qbit-build-parent's qqq-bom-pom import -->
-      <revision>0.3.0-SNAPSHOT</revision>
+      <revision>0.3.0-RC.5</revision>
       <maven.compiler.source>21</maven.compiler.source>
       <maven.compiler.target>21</maven.compiler.target>
       <jacoco.version>0.8.15</jacoco.version>
-      <!-- qbit-email from Maven Central -->
-      <qbit-email.version>0.2.0-RC.3</qbit-email.version>
+      <qbit-email.version>0.2.0-RC.5</qbit-email.version>
       <liquibase.version>4.33.0</liquibase.version>
       <testcontainers.version>2.0.5</testcontainers.version>
       <qbit.guardrails.enforce>true</qbit.guardrails.enforce>
@@ -34,7 +32,7 @@
    <parent>
       <groupId>com.kingsrook</groupId>
       <artifactId>qbit-build-parent</artifactId>
-      <version>2.3.0-RC.1</version>
+      <version>3.0.0-RC.1</version>
    </parent>
 
    <groupId>com.kingsrook.qbits</groupId>
@@ -172,6 +170,10 @@
                <exclude>qbit-alerts.properties</exclude>
             </excludes>
          </resource>
+         <resource>
+            <directory>${project.build.directory}/maven-shared-archive-resources</directory>
+            <filtering>false</filtering>
+         </resource>
       </resources>
       <plugins>
          <!-- the artifact version, for the help bundle version test -->
@@ -183,32 +185,6 @@
                   <qbit.artifactVersion>${project.version}</qbit.artifactVersion>
                </systemPropertyVariables>
             </configuration>
-         </plugin>
-         <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-checkstyle-plugin</artifactId>
-            <version>3.6.0</version>
-            <dependencies>
-               <dependency>
-                  <groupId>com.puppycrawl.tools</groupId>
-                  <artifactId>checkstyle</artifactId>
-                  <version>14.3.0</version>
-               </dependency>
-            </dependencies>
-            <configuration>
-               <configLocation>checkstyle/config.xml</configLocation>
-               <includeTestSourceDirectory>true</includeTestSourceDirectory>
-               <violationSeverity>warning</violationSeverity>
-            </configuration>
-            <executions>
-               <execution>
-                  <id>checkstyle</id>
-                  <phase>validate</phase>
-                  <goals>
-                     <goal>check</goal>
-                  </goals>
-               </execution>
-            </executions>
          </plugin>
          <plugin>
             <groupId>org.jacoco</groupId>

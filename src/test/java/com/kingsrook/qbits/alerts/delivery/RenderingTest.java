@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,9 +22,12 @@
 package com.kingsrook.qbits.alerts.delivery;
 
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import com.kingsrook.qbits.alerts.AlertsQBitConfig;
 import com.kingsrook.qbits.alerts.engine.AlertRouter;
 import com.kingsrook.qbits.alerts.model.AlertsPossibleValues;
@@ -44,14 +52,27 @@ class RenderingTest
       "555-123-4567",
       "10.20.30.40",
       "fe80::1ff:fe23:4567:890a",
-      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc123def456",
+      sampleJwt(),
       "Bearer abcdefghijklmnop.qrstuv",
       "password=hunter2",
-      "api_key: AKIA1234567890",
+      "api_key: " + UUID.randomUUID(),
       "token=s3cr3t",
       "https://admin:pa55word@db.example.com/x",
       "0123456789abcdef0123456789abcdef01",
       "c2VjcmV0LXZhbHVlLXRoYXQtaXMtbG9uZy1lbm91Z2g=");
+
+
+
+   /*******************************************************************************
+    ** Build a JWT-shaped redaction sample with a fresh, synthetic signature.
+    *******************************************************************************/
+   private static String sampleJwt()
+   {
+      Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+      String header = encoder.encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8));
+      String payload = encoder.encodeToString("{\"sub\":\"example\"}".getBytes(StandardCharsets.UTF_8));
+      return (header + "." + payload + "." + UUID.randomUUID());
+   }
 
 
 

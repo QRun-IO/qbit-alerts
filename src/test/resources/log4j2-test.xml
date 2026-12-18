@@ -6,8 +6,13 @@
          <LevelRangeFilter minLevel="FATAL" maxLevel="WARN" onMatch="NEUTRAL" onMismatch="DENY"/>
          <PatternLayout pattern="%d{HH:mm:ss} %-5level %logger{36} - %msg%n"/>
       </Console>
+      <Console name="FixtureReport" target="SYSTEM_OUT">
+         <PatternLayout pattern="%msg%n"/>
+      </Console>
    </Appenders>
    <Loggers>
+      <!-- Preserve the exact lines consumed by the fixture and measurement scripts. -->
+      <Logger name="fixture.report" level="INFO" additivity="false"><AppenderRef ref="FixtureReport"/></Logger>
       <Logger name="org.testcontainers" level="WARN"/>
       <Logger name="com.github.dockerjava" level="WARN"/>
       <Logger name="org.apache.hc" level="WARN"/>

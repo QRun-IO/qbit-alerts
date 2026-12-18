@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,7 +26,9 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,6 +54,7 @@ class ExternalChannelsTest
 {
    private HttpServer            server;
    private String                base;
+   private String                signingKey;
    private final List<Received>  received = new ArrayList<>();
    private final AtomicInteger   status   = new AtomicInteger(200);
    private AlertSecretResolver   secrets;
@@ -83,8 +91,11 @@ class ExternalChannelsTest
       server.start();
       base = "http://127.0.0.1:" + server.getAddress().getPort();
 
+      byte[] key = new byte[32];
+      new SecureRandom().nextBytes(key);
+      signingKey = "whsec_" + Base64.getEncoder().encodeToString(key);
       QMetaDataVariableInterpreter interpreter = new QMetaDataVariableInterpreter();
-      interpreter.addValueMap("test", Map.of("URL", base + "/hook", "KEY", "whsec_c2VjcmV0LWtleS1mb3ItdGVzdHM=", "ROUTING", "R0UT1NG", "BEARER", "am-token"));
+      interpreter.addValueMap("test", Map.of("URL", base + "/hook", "KEY", signingKey, "ROUTING", "R0UT1NG", "BEARER", "am-token"));
       secrets = new AlertSecretResolver(interpreter);
    }
 
@@ -173,7 +184,7 @@ class ExternalChannelsTest
       String timestamp = request.headers().get("Webhook-timestamp").get(0);
       String signature = request.headers().get("Webhook-signature").get(0);
       assertThat(id).startsWith("msg_");
-      new WebhookVerifier(List.of(WebhookSecret.parse("whsec_c2VjcmV0LWtleS1mb3ItdGVzdHM=")))
+      new WebhookVerifier(List.of(WebhookSecret.parse(signingKey)))
          .verify(Map.of("webhook-id", id, "webhook-timestamp", timestamp, "webhook-signature", signature), request.body().getBytes(StandardCharsets.UTF_8));
       assertThat(request.body()).contains("\"type\":\"qqq.alert.resolved\"").contains("\"dedupKey\":\"provider:cf\"");
 

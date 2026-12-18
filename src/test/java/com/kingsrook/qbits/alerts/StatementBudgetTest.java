@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -59,6 +64,8 @@ import com.kingsrook.qqq.backend.core.modules.messaging.MessagingProviderInterfa
 import com.kingsrook.qqq.backend.core.modules.messaging.QMessagingProviderDispatcher;
 import com.kingsrook.qqq.backend.core.utils.JsonUtils;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,6 +81,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *******************************************************************************/
 class StatementBudgetTest extends BaseAlertsTest
 {
+   private static final Logger REPORT = LogManager.getLogger("fixture.report");
+
+
    private static final String TYPE = "test.budget";
 
 
@@ -158,10 +168,10 @@ class StatementBudgetTest extends BaseAlertsTest
       StatementCounter.reset();
       work.run();
       int count = StatementCounter.count();
-      System.out.println("STATEMENTS " + scenario + " total=" + count + " " + StatementCounter.byTable());
+      REPORT.info("STATEMENTS {} total={} {}", scenario, count, StatementCounter.byTable());
       if(scenario.equals(System.getProperty("alerts.statements.dump")))
       {
-         StatementCounter.statements().forEach(sql -> System.out.println("   SQL " + sql.replaceAll("\\s+", " ")));
+         StatementCounter.statements().forEach(sql -> REPORT.info("   SQL {}", sql.replaceAll("\\s+", " ")));
       }
       return (count);
    }
