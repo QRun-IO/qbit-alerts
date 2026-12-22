@@ -4,7 +4,7 @@ This file provides guidance to Codex when working with code in this repository.
 
 ## Project Overview
 
-**QBit Alerts**: QQQ QBit: alerts and manage-by-exception (monitors, alerts, subscriptions, channels and notifications as standard QQQ tables). Design: [QRun-IO/qqq#1090](https://github.com/QRun-IO/qqq/pull/1090). Implementation in progress.
+**QBit Alerts**: QQQ QBit: alerts and manage-by-exception (monitors, alerts, subscriptions, channels and notifications as standard QQQ tables). Design: [QRun-IO/qqq#1090](https://github.com/QRun-IO/qqq/pull/1090). Phases P1 to P3 are implemented; see README.md for the remaining phases and the core notification integration in `notifications/`.
 
 ## Build Commands
 
@@ -16,7 +16,16 @@ This file provides guidance to Codex when working with code in this repository.
 
 ## Architecture
 
-**Entry point:** `AlertsQBitProducer implements QBitMetaDataProducer<AlertsQBitConfig>` in `com.kingsrook.qbits.alerts`. Component producers in this package (and below) are found by package scanning.
+**Entry point:** `AlertsQBitProducer implements QBitMetaDataProducer<AlertsQBitConfig>` in `com.kingsrook.qbits.alerts`. Component producers are found by package scanning, in the `metadata` package only (the `api` package needs the optional Javalin dependency).
+
+Packages:
+- `model`: entities, generated from one schema together with the changelog and the test DDL. If you change a table, change all three.
+- `engine`: the state machine (`AlertsEngine`), routing (`AlertRouter`), monitors (`MonitorEvaluator`), type sync, the sink and the process listener.
+- `delivery`: channels, rendering, redaction and the delivery worker.
+- `processes`: the record actions (`AlertsAction`, `AlertsActionSteps`), the admin's create-for-another-user table actions (`AlertsCreateForUser`) and the scheduled steps.
+- `home`: the Alerts home and `AlertSummaryLoader`.
+- `api`: the bell and record-panel routes.
+- `notifications`: core RC.6 notification delivery, audience resolution and email; all producer types come from `com.kingsrook.qqq.backend.core.alerts`.
 
 ## Naming (owner rule)
 
@@ -35,12 +44,10 @@ This file provides guidance to Codex when working with code in this repository.
 ## Dependencies
 
 - Java 21.
-- Parent `com.kingsrook:qbit-build-parent:2.0.0` (qqq 4.0.0). The default-active `qqq-snapshot` profile imports `qqq-bom-pom:4.1.0-RC.4` ahead of it, as in qbit-quick-search (ADR-0007). Remove that activation when the parent moves to 4.1.
+- Parent `com.kingsrook:qbit-build-parent:3.0.0-RC.1` supplies QQQ `4.3.0-RC.1`. Run the wrapper with the candidate artifacts available. Keep strict UI API route checks enabled.
 - Tests: JUnit 5, AssertJ.
 
 ## Release
 
-- CircleCI qqq-orb 0.6.8.
-- `develop` publishes SNAPSHOTs.
-- A `release/*` branch publishes RCs (the orb bumps the version).
-- A `v*` tag publishes the release.
+The candidate pins the shared Gitea Maven workflow with `publish: false`.
+A local build does not create a tag or publish a release.

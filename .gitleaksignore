@@ -1,0 +1,11 @@
+# Reviewed historical Gitleaks matches. Each entry is limited to one commit, path, rule and line.
+# Recheck against source before changing an entry. Keep new occurrences visible.
+
+# The test resolves a marked test signing string for a loopback HTTP server on an ephemeral port.
+050c141c6bea457f3aa9146fb79b275a3a2b8f88:src/test/java/com/kingsrook/qbits/alerts/delivery/ExternalChannelsTest.java:generic-api-key:86
+
+# The redactor test expects the mask for a JWT-shaped string with a synthetic signature.
+45c7b4fb8f6bed62a79499debbcc333e4726e571:src/test/java/com/kingsrook/qbits/alerts/delivery/RenderingTest.java:jwt:47
+
+# The redactor test expects the mask for an API key example containing a simple sequence.
+45c7b4fb8f6bed62a79499debbcc333e4726e571:src/test/java/com/kingsrook/qbits/alerts/delivery/RenderingTest.java:generic-api-key:50
