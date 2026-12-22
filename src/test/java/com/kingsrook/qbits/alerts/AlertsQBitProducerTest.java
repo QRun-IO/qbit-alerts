@@ -272,7 +272,11 @@ class AlertsQBitProducerTest extends BaseAlertsTest
             assertThat(result.getString(3)).isNull();
          }
          String key = "k".repeat(520);
-         statement.execute("UPDATE alerts_mute SET scope_value = '" + key + "', scope_record_id = '123'");
+         try(java.sql.PreparedStatement update = connection.prepareStatement("UPDATE alerts_mute SET scope_value = ?, scope_record_id = '123'"))
+         {
+            update.setString(1, key);
+            update.executeUpdate();
+         }
          try(java.sql.ResultSet result = statement.executeQuery("SELECT scope_value, scope_record_id FROM alerts_mute"))
          {
             assertThat(result.next()).isTrue();

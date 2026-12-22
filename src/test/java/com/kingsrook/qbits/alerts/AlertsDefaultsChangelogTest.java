@@ -330,7 +330,13 @@ class AlertsDefaultsChangelogTest extends BaseAlertsTest
    private static List<String> names(Connection connection, String table) throws Exception
    {
       List<String> names = new ArrayList<>();
-      try(Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT name FROM " + table))
+      String query = switch(table)
+      {
+         case "alerts_channel" -> "SELECT name FROM alerts_channel";
+         case "alerts_group" -> "SELECT name FROM alerts_group";
+         default -> throw new IllegalArgumentException("Unexpected table: " + table);
+      };
+      try(Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(query))
       {
          while(rs.next())
          {

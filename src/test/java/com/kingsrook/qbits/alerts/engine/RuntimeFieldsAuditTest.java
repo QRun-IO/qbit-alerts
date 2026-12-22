@@ -79,10 +79,10 @@ class RuntimeFieldsAuditTest extends BaseAlertsTest
       new QInstanceEnricher(qInstance).enrich();
       try(Connection connection = ConnectionManager.getConnection((RDBMSBackendMetaData) qInstance.getBackend(BACKEND_NAME)); Statement statement = connection.createStatement())
       {
-         for(String table : List.of("auditDetail", "audit", "auditUser", "auditTable"))
-         {
-            statement.execute("DROP TABLE IF EXISTS " + table);
-         }
+         statement.execute("DROP TABLE IF EXISTS auditDetail");
+         statement.execute("DROP TABLE IF EXISTS audit");
+         statement.execute("DROP TABLE IF EXISTS auditUser");
+         statement.execute("DROP TABLE IF EXISTS auditTable");
          statement.execute("CREATE TABLE auditUser (id INTEGER AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200), createDate TIMESTAMP, modifyDate TIMESTAMP)");
          statement.execute("CREATE TABLE auditTable (id INTEGER AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200), label VARCHAR(200), createDate TIMESTAMP, modifyDate TIMESTAMP)");
          statement.execute("CREATE TABLE audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, auditTableId INTEGER, auditUserId INTEGER, recordId INTEGER, message VARCHAR(250), timestamp TIMESTAMP, createDate TIMESTAMP, modifyDate TIMESTAMP)");
